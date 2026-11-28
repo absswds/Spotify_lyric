@@ -68,4 +68,21 @@ class LyricsNotificationStateTest {
         assertEquals("城市信号", snapshot.subtitle)
         assertFalse(snapshot.isPlaying)
     }
+
+    @Test
+    fun updateGatePublishesWhenAlbumArtChangesEvenIfBothHaveArt() {
+        val gate = LyricsNotificationUpdateGate()
+        val first = LyricsNotificationSnapshot(
+            trackId = "track-2",
+            title = "Line 1",
+            subtitle = "Song - Artist",
+            isPlaying = true,
+            hasAlbumArt = true,
+            albumArtKey = 101
+        )
+        val second = first.copy(albumArtKey = 202)
+        assertTrue(gate.shouldPublish(first))
+        assertTrue(gate.shouldPublish(second))
+        assertFalse(gate.shouldPublish(second.copy()))
+    }
 }

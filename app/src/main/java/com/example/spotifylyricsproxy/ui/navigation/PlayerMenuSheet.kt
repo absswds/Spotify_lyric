@@ -1,6 +1,8 @@
 package com.example.spotifylyricsproxy.ui.navigation
 
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -12,6 +14,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -21,15 +26,18 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,38 +48,47 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.FormatAlignCenter
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.FormatAlignCenter
-import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.spotifylyricsproxy.R
-import com.example.spotifylyricsproxy.ui.playback.coachTarget
+import com.example.spotifylyricsproxy.ui.common.Haptics
 import com.example.spotifylyricsproxy.ui.playback.LyricDisplayPreferences
 import com.example.spotifylyricsproxy.ui.playback.PlaybackViewModel
+import com.example.spotifylyricsproxy.ui.playback.coachTarget
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private val SheetInk = Color(0xFFF7F5FA)
@@ -80,6 +97,7 @@ private val SheetInkDim = SheetInk.copy(alpha = 0.55f)
 /**
  * Glass side sheet opened from the player's ··· button: now-playing summary, quick lyric
  * toggles, per-song timing, and entry points to every secondary page.
+ * Supports both progress-tracked Predictive Back and direct horizontal drag-to-dismiss.
  */
 @Composable
 fun PlayerMenuSheet(
@@ -89,15 +107,50 @@ fun PlayerMenuSheet(
     onOpenPage: (NavRoute) -> Unit,
     onOpenLyricDisplay: () -> Unit
 ) {
+    val sheetWidth = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) 400.dp else 330.dp
+    val sheetWidthPx = with(LocalDensity.current) { sheetWidth.toPx() }
+    val backProgress = remember { Animatable(0f) }
+    val dragOffsetPx = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            backProgress.snapTo(0f)
+            dragOffsetPx.snapTo(0f)
+        }
+    }
+
+    PredictiveBackHandler(enabled = visible) { progress ->
+        var thresholdHapticFired = false
+        try {
+            progress.collect { event ->
+                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+                if (!thresholdHapticFired && event.progress >= 0.15f) {
+                    thresholdHapticFired = true
+                    Haptics.gestureThreshold(view)
+                }
+            }
+            Haptics.confirm(view)
+            onDismiss()
+        } catch (e: CancellationException) {
+            scope.launch { backProgress.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 420f)) }
+            throw e
+        }
+    }
+
+    val dragProgress = (dragOffsetPx.value / sheetWidthPx).coerceIn(0f, 1f)
+    val combinedDismissProgress = maxOf(backProgress.value, dragProgress)
+
     AnimatedVisibility(visible = visible, enter = fadeIn(tween(220)), exit = fadeOut(tween(200))) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.34f))
+                .background(Color.Black.copy(alpha = 0.34f * (1f - combinedDismissProgress)))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
         )
     }
-    val sheetWidth = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) 400.dp else 330.dp
+
     AnimatedVisibility(
         visible = visible,
         enter = slideInHorizontally(spring(dampingRatio = 0.82f, stiffness = 380f)) { it } + fadeIn(tween(160)),
@@ -108,9 +161,35 @@ fun PlayerMenuSheet(
                 modifier = Modifier
                     .fillMaxHeight()
                     .width(sheetWidth)
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
                     .padding(10.dp)
+                    .graphicsLayer {
+                        val p = backProgress.value
+                        val scale = 1f - 0.06f * p
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(1f, 0.5f)
+                        translationX = dragOffsetPx.value + p * sheetWidthPx * 0.32f
+                        alpha = 1f - 0.25f * p
+                    }
+                    .draggable(
+                        orientation = Orientation.Horizontal,
+                        state = rememberDraggableState { delta ->
+                            scope.launch {
+                                dragOffsetPx.snapTo((dragOffsetPx.value + delta).coerceAtLeast(0f))
+                            }
+                        },
+                        onDragStopped = { velocity ->
+                            if (dragOffsetPx.value > sheetWidthPx * 0.28f || velocity > 900f) {
+                                Haptics.confirm(view)
+                                onDismiss()
+                            } else {
+                                scope.launch {
+                                    dragOffsetPx.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 420f))
+                                }
+                            }
+                        }
+                    )
                     .clip(RoundedCornerShape(26.dp))
                     .background(
                         Brush.verticalGradient(
@@ -118,7 +197,6 @@ fun PlayerMenuSheet(
                         )
                     )
                     .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(26.dp))
-                    // Swallow taps on empty sheet space so they never reach the scrim.
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                     .verticalScroll(rememberScrollState())
                     .padding(14.dp),
@@ -199,7 +277,6 @@ private fun ColumnScope.MenuContent(
 
     // Quick toggles
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.coachTarget("menu_quick")) {
-        // Shows the current alignment; each tap switches to the other one.
         val alignStart = alignment == "start"
         QuickTile(
             if (alignStart) Icons.AutoMirrored.Filled.FormatAlignLeft else Icons.Filled.FormatAlignCenter,
@@ -211,7 +288,6 @@ private fun ColumnScope.MenuContent(
         QuickTile(Icons.Filled.BlurOn, stringResource(R.string.menu_quick_blur), blurEnabled) {
             LyricDisplayPreferences.setBlurEnabled(!blurEnabled)
         }
-        // Only offered when these lyrics really have word timing.
         if (hasWordTiming) {
             QuickTile(Icons.Filled.TextFields, stringResource(R.string.menu_quick_word_by_word), wordByWord) {
                 LyricDisplayPreferences.setWordByWord(!wordByWord)
@@ -265,6 +341,8 @@ private fun sourceLabel(source: String): String? = when (source) {
     "lrclib" -> stringResource(R.string.lyric_source_lrclib)
     "netease" -> stringResource(R.string.lyric_source_netease)
     "qqmusic" -> stringResource(R.string.lyric_source_qqmusic)
+    "kugou" -> stringResource(R.string.lyric_source_kugou)
+    "amll" -> "🎵 AMLL"
     "manual" -> stringResource(R.string.lyric_source_manual)
     else -> source
 }
@@ -274,13 +352,17 @@ private fun RowScope.QuickTile(icon: ImageVector, label: String, active: Boolean
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.94f else 1f, spring(dampingRatio = 0.55f), label = "tileScale")
+    val view = LocalView.current
     Column(
         modifier = Modifier
             .weight(1f)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(16.dp))
             .background(Color.White.copy(alpha = if (active) 0.16f else 0.06f))
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .clickable(interactionSource = interaction, indication = null) {
+                Haptics.tick(view)
+                onClick()
+            }
             .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -356,8 +438,12 @@ private fun MenuRow(
 /** −/+ in 0.1 s steps; positive = lyrics later. */
 @Composable
 internal fun OffsetStepper(offsetMs: Long, onChange: (Long) -> Unit, ink: Color = SheetInk) {
+    val view = LocalView.current
     Row(verticalAlignment = Alignment.CenterVertically) {
-        StepButton("−", ink) { onChange(-100) }
+        StepButton("−", ink) {
+            Haptics.tick(view)
+            onChange(-100)
+        }
         Text(
             text = String.format(Locale.US, "%+.1f s", offsetMs / 1000f).replace("+0.0", "0.0"),
             color = ink,
@@ -367,7 +453,10 @@ internal fun OffsetStepper(offsetMs: Long, onChange: (Long) -> Unit, ink: Color 
                 .padding(horizontal = 4.dp),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
-        StepButton("+", ink) { onChange(100) }
+        StepButton("+", ink) {
+            Haptics.tick(view)
+            onChange(100)
+        }
     }
 }
 

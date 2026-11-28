@@ -81,4 +81,47 @@ class LrcParserTest {
         assertFalse(LrcParser.hasSyncedLyrics("Plain lyrics without timestamps"))
         assertFalse(LrcParser.hasSyncedLyrics(""))
     }
+
+    @Test
+    fun `3-digit millis under 100 are not multiplied by 10`() {
+        val lrc = "[00:10.050]Fifty ms\n[00:12.009]Nine ms"
+        val result = LrcParser.parse(lrc)
+        assertEquals(2, result.size)
+        assertEquals(10_050L, result[0].startMs)
+        assertEquals(12_009L, result[1].startMs)
+    }
+
+    @Test
+    fun `multi-timestamp lines expand into multiple entries`() {
+        val lrc = "[00:10.00][01:20.50]Chorus line"
+        val result = LrcParser.parse(lrc)
+        assertEquals(2, result.size)
+        assertEquals(10_000L, result[0].startMs)
+        assertEquals("Chorus line", result[0].text)
+        assertEquals(80_500L, result[1].startMs)
+        assertEquals("Chorus line", result[1].text)
+    }
+
+    @Test
+    fun `UTF-8 BOM is stripped before detecting TTML or LRC`() {
+        val lrc = "\uFEFF[00:05.00]First BOM line"
+        val result = LrcParser.parse(lrc)
+        assertEquals(1, result.size)
+        assertEquals("First BOM line", result[0].text)
+    }
+
+    @Test
+    fun `line-timed TTML with inline translation does not pollute main text`() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="00:01.000" end="00:04.000">Hello world<span ttm:role="x-translation">你好世界</span></p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val result = LrcParser.parse(ttml)
+        assertEquals(1, result.size)
+        assertEquals("Hello world", result[0].text)
+        assertEquals("你好世界", result[0].translation)
+    }
 }

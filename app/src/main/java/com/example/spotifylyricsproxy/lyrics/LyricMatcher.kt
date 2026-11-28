@@ -1,27 +1,14 @@
 package com.example.spotifylyricsproxy.lyrics
 
+import com.example.spotifylyricsproxy.core.ChineseConverter
 import com.example.spotifylyricsproxy.core.model.LyricCandidate
-import android.icu.text.Transliterator
 
 object LyricMatcher {
 
     private const val AUTO_ACCEPT_THRESHOLD = 75
     private const val MANUAL_REVIEW_THRESHOLD = 60
 
-    /**
-     * Normalize both Simplified and Traditional Chinese to Traditional via the
-     * system ICU transliterator (no hand-written map, covers all CJK variants).
-     * Spotify may deliver Traditional titles while Netease/QQ return Simplified,
-     * so we convert both sides to the same script before comparing.
-     */
-    private val toTraditional: Transliterator by lazy {
-        Transliterator.getInstance("Simplified-Traditional")
-    }
-    private val cnLock = Any()
-
-    private fun normalizeCN(s: String): String = synchronized(cnLock) {
-        try { toTraditional.transliterate(s) } catch (_: Exception) { s }
-    }
+    private fun normalizeCN(s: String): String = ChineseConverter.toTraditional(s)
 
     fun score(
         candidate: LyricCandidate,
@@ -36,16 +23,18 @@ object LyricMatcher {
         val cleanedExpected = cleanTitle(normalizeCN(expectedTitle))
         val cleanedCandidate = cleanTitle(normalizeCN(candidate.trackName))
 
-        if (cleanedExpected.equals(cleanedCandidate, ignoreCase = true)) {
+        if (cleanedExpected.isNotEmpty() && cleanedExpected.equals(cleanedCandidate, ignoreCase = true)) {
             score += 30
-        } else if (cleanedCandidate.contains(cleanedExpected, ignoreCase = true) ||
-                   cleanedExpected.contains(cleanedCandidate, ignoreCase = true)) {
+        } else if (cleanedExpected.isNotEmpty() && cleanedCandidate.isNotEmpty() &&
+            (cleanedCandidate.contains(cleanedExpected, ignoreCase = true) ||
+                cleanedExpected.contains(cleanedCandidate, ignoreCase = true))
+        ) {
             score += 18
         }
 
         // Artist match (max 30, penalize only when both sides have usable artists)
-        val expectedArtists = splitArtists(expectedArtist).map { normalizeCN(it) }.filter { it.length >= 2 }
-        val candidateArtists = splitArtists(candidate.artistName).map { normalizeCN(it) }.filter { it.length >= 2 }
+        val expectedArtists = splitArtists(expectedArtist).map { normalizeCN(it) }.filter { it.isNotEmpty() }
+        val candidateArtists = splitArtists(candidate.artistName).map { normalizeCN(it) }.filter { it.isNotEmpty() }
         when {
             expectedArtists.isEmpty() || candidateArtists.isEmpty() -> {
                 // Missing artist metadata should not punish a good title/duration match.

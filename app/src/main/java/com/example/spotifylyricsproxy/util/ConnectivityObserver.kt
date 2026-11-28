@@ -30,31 +30,54 @@ object ConnectivityObserver {
      */
     fun observe(context: Context): Flow<MeteredState> = callbackFlow {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        var activeDefaultNetwork: Network? = cm.activeNetwork
 
-        fun currentState(): MeteredState {
-            val activeNetwork = cm.activeNetwork ?: return MeteredState.NONE
-            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return MeteredState.NONE
+        fun stateFromCaps(caps: NetworkCapabilities?): MeteredState {
+            if (caps == null) return MeteredState.NONE
             return if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
                 MeteredState.UNMETERED
             } else {
-                // metered — mobile data, hotspot, or any capped connection
                 MeteredState.METERED
             }
+        }
+
+        fun currentState(): MeteredState {
+            val activeNetwork = cm.activeNetwork
+            activeDefaultNetwork = activeNetwork
+            if (activeNetwork == null) return MeteredState.NONE
+            return stateFromCaps(cm.getNetworkCapabilities(activeNetwork))
         }
 
         // Emit the initial state immediately
         trySend(currentState())
 
         val callback = object : NetworkCallback() {
-            override fun onAvailable(network: Network) { trySend(currentState()) }
-            override fun onLost(network: Network) { trySend(currentState()) }
+            override fun onAvailable(network: Network) {
+                activeDefaultNetwork = network
+                trySend(stateFromCaps(cm.getNetworkCapabilities(network)))
+            }
+
+            override fun onLost(network: Network) {
+                if (activeDefaultNetwork == null || activeDefaultNetwork == network) {
+                    activeDefaultNetwork = null
+                    trySend(MeteredState.NONE)
+                }
+            }
+
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                trySend(currentState())
+                activeDefaultNetwork = network
+                trySend(stateFromCaps(caps))
             }
         }
 
-        cm.registerDefaultNetworkCallback(callback)
+        val registered = runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+        }.isSuccess
 
-        awaitClose { cm.unregisterNetworkCallback(callback) }
+        awaitClose {
+            if (registered) {
+                runCatching { cm.unregisterNetworkCallback(callback) }
+            }
+        }
     }.distinctUntilChanged()
 }

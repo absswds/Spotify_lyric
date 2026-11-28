@@ -2,6 +2,8 @@ package com.example.spotifylyricsproxy.lyrics
 
 import android.content.Context
 import android.util.Log
+import com.example.spotifylyricsproxy.core.ChineseConverter
+import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.languageid.LanguageIdentificationOptions
@@ -9,23 +11,22 @@ import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * On-device lyrics translation using ML Kit.
- *
- * Detects the source language of lyrics text and translates it to
- * the user's target language. All processing happens on-device —
- * no network calls, no API keys, no privacy concerns.
- *
- * ML Kit translation models (~30 MB each) are downloaded on first use
- * via Google Play Services. Subsequent translations are offline.
  */
-class TranslationService(private val context: Context) {
+class TranslationService(@Suppress("UNUSED_PARAMETER") context: Context) {
 
     companion object {
         private const val TAG = "TranslationService"
+        private const val MODEL_DOWNLOAD_TIMEOUT_MS = 90_000L
     }
 
     private val languageIdentifier = LanguageIdentification.getClient(
@@ -34,36 +35,29 @@ class TranslationService(private val context: Context) {
             .build()
     )
 
+    private val translatorLock = Any()
     private val translators = mutableMapOf<String, Translator>()
-
-    private val traditionalizer: android.icu.text.Transliterator by lazy {
-        android.icu.text.Transliterator.getInstance("Simplified-Traditional")
-    }
-    private val cnLock = Any()
+    @Volatile
+    private var closed = false
 
     /** Normalize a BCP-47 tag to the code ML Kit actually supports (zh variants -> zh). */
     fun normalizeLang(code: String): String = if (code.startsWith("zh")) "zh" else code
 
     /** Convert simplified Chinese text to traditional (used when target is zh-TW). */
-    fun toTraditional(text: String): String = synchronized(cnLock) {
-        try {
-            traditionalizer.transliterate(text)
-        } catch (e: Exception) {
-            Log.w(TAG, "Simplified->Traditional failed", e)
-            text
-        }
-    }
+    fun toTraditional(text: String): String = ChineseConverter.toTraditional(text)
 
     /**
      * Detect the language code of [text] (e.g. "en", "zh", "ja", "ko").
      * Returns null when detection is inconclusive.
      */
     suspend fun detectLanguage(text: String): String? {
-        if (text.isBlank()) return null
+        if (text.isBlank() || closed) return null
         return withContext(Dispatchers.IO) {
             try {
-                val result = languageIdentifier.identifyLanguage(text)
-                TasksCompat.await(result)
+                val detected = awaitTask(languageIdentifier.identifyLanguage(text))
+                if (detected.isBlank() || detected == "und") null else detected
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Language detection failed", e)
                 null
@@ -73,14 +67,9 @@ class TranslationService(private val context: Context) {
 
     /**
      * Translate [text] from [sourceLang] to [targetLang].
-     * Downloads the translation model if this is the first use for
-     * this language pair.
-     *
-     * ML Kit only ships a simplified-Chinese model ("zh"); a zh-TW target is
-     * handled by translating to zh first, then converting to traditional.
      */
     suspend fun translate(text: String, sourceLang: String, targetLang: String): String? {
-        if (text.isBlank()) return null
+        if (text.isBlank() || closed) return null
 
         val toTraditional = targetLang == "zh-TW" || targetLang == "zh-Hant" || targetLang == "zh-HK"
         val source = TranslateLanguage.fromLanguageTag(normalizeLang(sourceLang)) ?: return null
@@ -88,11 +77,17 @@ class TranslationService(private val context: Context) {
 
         return withContext(Dispatchers.IO) {
             try {
-                val translator = getOrCreateTranslator(source, target)
+                val translator = getOrCreateTranslator(source, target) ?: return@withContext null
                 val conditions = DownloadConditions.Builder().requireWifi().build()
-                TasksCompat.await(translator.downloadModelIfNeeded(conditions))
-                val result = TasksCompat.await(translator.translate(text))
+                val downloaded = withTimeoutOrNull(MODEL_DOWNLOAD_TIMEOUT_MS) {
+                    awaitTask(translator.downloadModelIfNeeded(conditions))
+                    true
+                } ?: return@withContext null
+                if (!downloaded || closed) return@withContext null
+                val result = awaitTask(translator.translate(text))
                 if (toTraditional) toTraditional(result) else result
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Translation failed for $sourceLang->$targetLang", e)
                 null
@@ -100,32 +95,37 @@ class TranslationService(private val context: Context) {
         }
     }
 
-    private fun getOrCreateTranslator(source: String, target: String): Translator {
+    private fun getOrCreateTranslator(source: String, target: String): Translator? {
         val key = "${source}_${target}"
-        return translators.getOrPut(key) {
-            val options = TranslatorOptions.Builder()
-                .setSourceLanguage(source)
-                .setTargetLanguage(target)
-                .build()
-            Translation.getClient(options)
+        synchronized(translatorLock) {
+            if (closed) return null
+            return translators.getOrPut(key) {
+                val options = TranslatorOptions.Builder()
+                    .setSourceLanguage(source)
+                    .setTargetLanguage(target)
+                    .build()
+                Translation.getClient(options)
+            }
         }
     }
 
-    /** Release all translators. Call from ViewModel.onCleared(). */
+    /** Release all translators and the language identifier. Call from ViewModel.onCleared(). */
     fun onCleared() {
-        translators.values.forEach { it.close() }
-        translators.clear()
+        synchronized(translatorLock) {
+            closed = true
+            translators.values.forEach { runCatching { it.close() } }
+            translators.clear()
+        }
+        runCatching { languageIdentifier.close() }
     }
 
-    /**
-     * Thin wrapper around com.google.android.gms.tasks.Tasks.await
-     * to avoid a direct dependency on the gms-tasks artifact for callers.
-     */
-    private object TasksCompat {
-        suspend fun <T> await(task: com.google.android.gms.tasks.Task<T>): T {
-            return withContext(Dispatchers.IO) {
-                com.google.android.gms.tasks.Tasks.await(task)
-            }
+    private suspend fun <T> awaitTask(task: Task<T>): T = suspendCancellableCoroutine { continuation ->
+        task.addOnSuccessListener { result ->
+            if (continuation.isActive) continuation.resume(result)
+        }.addOnFailureListener { e ->
+            if (continuation.isActive) continuation.resumeWithException(e)
+        }.addOnCanceledListener {
+            if (continuation.isActive) continuation.cancel()
         }
     }
 }

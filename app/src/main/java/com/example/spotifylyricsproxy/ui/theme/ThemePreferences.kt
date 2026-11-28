@@ -26,6 +26,7 @@ object ThemePreferences {
     const val LOCALE_EN = "en"
     const val LOCALE_JA = "ja"
 
+    @Volatile
     private var prefs: SharedPreferences? = null
     private val _themeMode = mutableStateOf(DEFAULT_MODE)
     private val _locale = mutableStateOf(DEFAULT_LOCALE)
@@ -38,9 +39,13 @@ object ThemePreferences {
 
     fun init(context: Context) {
         if (prefs != null) return
-        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        _themeMode.value = prefs?.getString(KEY_THEME_MODE, DEFAULT_MODE) ?: DEFAULT_MODE
-        _locale.value = prefs?.getString(KEY_LOCALE, DEFAULT_LOCALE) ?: DEFAULT_LOCALE
+        synchronized(this) {
+            if (prefs != null) return
+            val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            _themeMode.value = p.getString(KEY_THEME_MODE, DEFAULT_MODE) ?: DEFAULT_MODE
+            _locale.value = p.getString(KEY_LOCALE, DEFAULT_LOCALE) ?: DEFAULT_LOCALE
+            prefs = p
+        }
     }
 
     fun setThemeMode(mode: String) {

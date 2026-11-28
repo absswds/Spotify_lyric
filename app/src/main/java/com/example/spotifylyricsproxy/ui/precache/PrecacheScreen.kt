@@ -10,18 +10,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
@@ -54,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.example.spotifylyricsproxy.R
 import com.example.spotifylyricsproxy.database.entity.PlaylistCacheJobEntity
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyPlaylistItem
+import com.example.spotifylyricsproxy.ui.common.findComponentActivity
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,7 +71,7 @@ fun PrecacheScreen(viewModel: PrecacheViewModel, onBack: () -> Unit = {}) {
     val progressMap by viewModel.progressMap.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
     val currentUserId by viewModel.currentUserId.collectAsState()
-    val activity = LocalContext.current as Activity
+    val activity = LocalContext.current.findComponentActivity()
     val snackbarHostState = androidx.compose.runtime.remember { androidx.compose.material3.SnackbarHostState() }
 
     LaunchedEffect(toastMessage) {
@@ -93,11 +99,12 @@ fun PrecacheScreen(viewModel: PrecacheViewModel, onBack: () -> Unit = {}) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
         ) {
             if (!isAuthorized) {
                 // Auth section
                 AuthSection(
-                    onLogin = { viewModel.authorize(activity) }
+                    onLogin = { activity?.let { viewModel.authorize(it) } }
                 )
             } else {
                 // User is authorized - show playlists
@@ -141,7 +148,7 @@ fun PrecacheScreen(viewModel: PrecacheViewModel, onBack: () -> Unit = {}) {
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(playlists) { playlist ->
+                            items(playlists, key = { it.id }) { playlist ->
                                 PlaylistCard(
                                     playlist = playlist,
                                     job = cachedJobs.find { it.playlistId == playlist.id },
@@ -174,7 +181,7 @@ private fun AuthSection(onLogin: () -> Unit) {
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Filled.ArrowForward,
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(36.dp)
@@ -310,8 +317,10 @@ private fun PlaylistCard(
 
             // Progress bar during caching
             if (isRunning && progress!!.totalTracks > 0) {
+                val p = ((progress.cachedTracks + progress.failedTracks + progress.notFoundTracks).toFloat() /
+                    progress.totalTracks.coerceAtLeast(1)).coerceIn(0f, 1f)
                 androidx.compose.material3.LinearProgressIndicator(
-                    progress = { (progress.cachedTracks + progress.failedTracks + progress.notFoundTracks).toFloat() / progress.totalTracks },
+                    progress = { p },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)

@@ -18,16 +18,23 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.rememberScrollState
@@ -109,6 +116,7 @@ import com.example.spotifylyricsproxy.spotify.remote.PlaybackOptions
 import com.example.spotifylyricsproxy.spotify.remote.RepeatMode
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyConnectionState
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyTrackInfo
+import com.example.spotifylyricsproxy.ui.common.findComponentActivity
 
 /**
  * Everything the three player layouts need, gathered once from the ViewModel.
@@ -196,7 +204,7 @@ fun PlaybackScreen(
         }
     }
     val isSpotifyInstalled = rememberIsSpotifyInstalled()
-    val activity = LocalContext.current as? android.app.Activity
+    val activity = LocalContext.current.findComponentActivity()
 
     // Phones in landscape go full-bleed; tablets keep their system bars.
     val hideSystemBars = isLandscape && !isTablet
@@ -325,20 +333,22 @@ private fun coverSizeFactor(): Float = when (LyricDisplayPreferences.coverSize.v
 /** Phone portrait: clear cover stage on top, header + scrubber, lyrics fill the rest. */
 @Composable
 private fun PhonePortraitLayout(state: PlayerUiState, actions: PlayerActions) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         AmbientAlbumBackdrop(albumArt = state.albumArt, palette = state.palette, animate = state.isPlaying)
 
-        // Width share per size setting, also capped by height so short screens keep room for lyrics.
-        val configuration = LocalConfiguration.current
+        // Width share per size setting, also capped by height so short screens & floating windows keep room for lyrics.
         val coverFraction = 0.58f * coverSizeFactor()
-        val coverSize = min(configuration.screenWidthDp.dp * coverFraction, configuration.screenHeightDp.dp * coverFraction * 0.5f)
+        val coverSize = min(maxWidth * coverFraction, maxHeight * coverFraction * 0.5f)
 
         PlayerChrome(
             state = state,
             actions = actions,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .statusBarsPadding()
+                .windowInsetsPadding(
+                    WindowInsets.statusBars.union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Top + WindowInsetsSides.End)
+                )
                 .padding(top = 6.dp, end = 12.dp)
         )
 
@@ -346,6 +356,7 @@ private fun PhonePortraitLayout(state: PlayerUiState, actions: PlayerActions) {
             modifier = Modifier
                 .fillMaxSize()
                 .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
         ) {
             // Cover starts right under the top-right buttons; it shrinks toward its top edge
             // when paused so the gap above it stays the same.
@@ -415,8 +426,7 @@ private fun SplitPlayerLayout(state: PlayerUiState, actions: PlayerActions, scal
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
         ) {
             // Phones are short in landscape: a smaller cover leaves room for the rest,
             // and the whole block is centred on the cover's axis.
@@ -504,8 +514,7 @@ private fun TabletPortraitLayout(state: PlayerUiState, actions: PlayerActions) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
         ) {
             val coverSize = maxWidth * 0.30f * coverSizeFactor()
             Column(modifier = Modifier.fillMaxSize()) {
@@ -595,6 +604,7 @@ private fun PlayerLyrics(
         status = state.lyricStatus,
         translatedLine = state.translatedLine,
         isTranslationEnabled = state.isTranslationEnabled,
+        targetTranslationLang = state.targetTranslationLang,
         isPlaying = state.isPlaying,
         positionMs = state.lyricPositionMs,
         config = config,
@@ -1079,7 +1089,7 @@ private fun ActionPill(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier.coachTarget("lyrics")
+        modifier = modifier
             .height(44.dp)
             .clip(RoundedCornerShape(22.dp))
             .clickable(enabled = enabled, onClick = onClick),
@@ -1109,51 +1119,68 @@ internal data class AlbumPalette(
 private val paletteCache = androidx.collection.LruCache<Int, AlbumPalette>(20)
 
 internal fun albumPalette(bitmap: Bitmap?): AlbumPalette {
-    if (bitmap == null) {
-        return AlbumPalette(
-            deep = Color(0xFF111827),
-            mid = Color(0xFF243B55),
-            accent = Color(0xFF6D7DFF)
-        )
+    val defaultPalette = AlbumPalette(
+        deep = Color(0xFF111827),
+        mid = Color(0xFF243B55),
+        accent = Color(0xFF6D7DFF)
+    )
+    if (bitmap == null || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+        return defaultPalette
     }
-    val key = bitmap.hashCode()
+    val key = System.identityHashCode(bitmap)
     paletteCache.get(key)?.let { return it }
 
-    val stepX = (bitmap.width / 18).coerceAtLeast(1)
-    val stepY = (bitmap.height / 18).coerceAtLeast(1)
-    var r = 0L
-    var g = 0L
-    var b = 0L
-    var count = 0L
-
-    var y = 0
-    while (y < bitmap.height) {
-        var x = 0
-        while (x < bitmap.width) {
-            val pixel = bitmap.getPixel(x, y)
-            r += android.graphics.Color.red(pixel)
-            g += android.graphics.Color.green(pixel)
-            b += android.graphics.Color.blue(pixel)
-            count++
-            x += stepX
-        }
-        y += stepY
+    var softCopy: Bitmap? = null
+    val readable = try {
+        if (bitmap.config == Bitmap.Config.HARDWARE) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)?.also { softCopy = it } ?: return defaultPalette
+        } else bitmap
+    } catch (_: Exception) {
+        return defaultPalette
     }
 
-    val avgR = (r / count).toInt()
-    val avgG = (g / count).toInt()
-    val avgB = (b / count).toInt()
-    val result = AlbumPalette(
-        deep = Color(avgR / 255f * 0.52f, avgG / 255f * 0.52f, avgB / 255f * 0.52f),
-        mid = Color(avgR / 255f * 0.72f, avgG / 255f * 0.72f, avgB / 255f * 0.72f),
-        accent = Color(
-            red = (avgR + 64).coerceAtMost(255) / 255f,
-            green = (avgG + 64).coerceAtMost(255) / 255f,
-            blue = (avgB + 64).coerceAtMost(255) / 255f
+    return try {
+        val stepX = (readable.width / 18).coerceAtLeast(1)
+        val stepY = (readable.height / 18).coerceAtLeast(1)
+        var r = 0L
+        var g = 0L
+        var b = 0L
+        var count = 0L
+
+        var y = 0
+        while (y < readable.height) {
+            var x = 0
+            while (x < readable.width) {
+                val pixel = readable.getPixel(x, y)
+                r += android.graphics.Color.red(pixel)
+                g += android.graphics.Color.green(pixel)
+                b += android.graphics.Color.blue(pixel)
+                count++
+                x += stepX
+            }
+            y += stepY
+        }
+
+        if (count == 0L) return defaultPalette
+        val avgR = (r / count).toInt()
+        val avgG = (g / count).toInt()
+        val avgB = (b / count).toInt()
+        val result = AlbumPalette(
+            deep = Color(avgR / 255f * 0.52f, avgG / 255f * 0.52f, avgB / 255f * 0.52f),
+            mid = Color(avgR / 255f * 0.72f, avgG / 255f * 0.72f, avgB / 255f * 0.72f),
+            accent = Color(
+                red = (avgR + 64).coerceAtMost(255) / 255f,
+                green = (avgG + 64).coerceAtMost(255) / 255f,
+                blue = (avgB + 64).coerceAtMost(255) / 255f
+            )
         )
-    )
-    paletteCache.put(key, result)
-    return result
+        paletteCache.put(key, result)
+        result
+    } catch (_: Exception) {
+        defaultPalette
+    } finally {
+        softCopy?.recycle()
+    }
 }
 
 @Composable
@@ -1212,9 +1239,10 @@ private fun LyricDisplaySettingsDialog(
                     )
                     Slider(
                         value = currentSp,
-                        onValueChange = { LyricDisplayPreferences.setFontSizeCurrent(it) },
+                        onValueChange = { LyricDisplayPreferences.setFontSizeCurrent(it, persist = false) },
+                        onValueChangeFinished = { LyricDisplayPreferences.setFontSizeCurrent(LyricDisplayPreferences.fontSizeCurrent.value, persist = true) },
                         valueRange = 12f..36f,
-                        steps = 22
+                        steps = 23
                     )
                 }
 
@@ -1250,7 +1278,8 @@ private fun LyricDisplaySettingsDialog(
                     )
                     Slider(
                         value = lineGap,
-                        onValueChange = { LyricDisplayPreferences.setLineSpacing(it) },
+                        onValueChange = { LyricDisplayPreferences.setLineSpacing(it, persist = false) },
+                        onValueChangeFinished = { LyricDisplayPreferences.setLineSpacing(LyricDisplayPreferences.lineSpacing.value, persist = true) },
                         valueRange = 0f..30f,
                         steps = 14
                     )

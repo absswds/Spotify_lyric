@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.spotify.webapi
 
+import com.example.spotifylyricsproxy.BuildConfig
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
@@ -9,19 +10,23 @@ object SpotifyWebApiClient {
 
     private const val BASE_URL = "https://api.spotify.com/"
 
-    private val client by lazy {
+    val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val request = chain.request()
-                android.util.Log.i("SpotifyApi", "${request.method} ${request.url}")
+                if (BuildConfig.DEBUG) {
+                    android.util.Log.i("SpotifyApi", "${request.method} ${request.url.encodedPath}")
+                }
                 val response = chain.proceed(request)
-                if (response.code in 200..299) {
-                    android.util.Log.i("SpotifyApi", "→ ${response.code}")
-                } else {
-                    val body = response.peekBody(2048)?.string() ?: ""
-                    android.util.Log.i("SpotifyApi", "→ ${response.code} body=${body}")
+                if (BuildConfig.DEBUG) {
+                    if (response.code in 200..299) {
+                        android.util.Log.i("SpotifyApi", "→ ${response.code}")
+                    } else {
+                        val body = runCatching { response.peekBody(2048).string() }.getOrDefault("")
+                        android.util.Log.i("SpotifyApi", "→ ${response.code} body=$body")
+                    }
                 }
                 response
             }
@@ -31,7 +36,7 @@ object SpotifyWebApiClient {
     private val retrofit by lazy {
         Retrofit.Builder()
             .baseUrl(BASE_URL)
-            .client(client)
+            .client(httpClient)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
     }

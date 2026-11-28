@@ -24,18 +24,22 @@ object KrcDecoder {
     /** base64 → drop "krc1" header → XOR with [KEY] → zlib inflate → UTF-8 (leading BOM removed). */
     fun decrypt(base64Content: String): String {
         val raw = Base64.getDecoder().decode(base64Content.trim())
+        if (raw.size <= 4) return ""
         val data = ByteArray(raw.size - 4) { i -> (raw[i + 4].toInt() xor KEY[i % KEY.size].toInt()).toByte() }
         val inflater = Inflater()
-        inflater.setInput(data)
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(8192)
-        while (!inflater.finished()) {
-            val n = inflater.inflate(buf)
-            if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
-            out.write(buf, 0, n)
+        return try {
+            inflater.setInput(data)
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            while (!inflater.finished()) {
+                val n = inflater.inflate(buf)
+                if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
+                out.write(buf, 0, n)
+            }
+            out.toString("UTF-8").removePrefix("\uFEFF")
+        } finally {
+            inflater.end()
         }
-        inflater.end()
-        return out.toString("UTF-8").removePrefix("﻿")
     }
 
     /**

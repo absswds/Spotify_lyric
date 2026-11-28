@@ -6,15 +6,11 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.example.spotifylyricsproxy.core.model.LyricCandidate
+import com.example.spotifylyricsproxy.core.AppSettings
 import com.example.spotifylyricsproxy.database.AppDatabase
-import com.example.spotifylyricsproxy.database.entity.LyricCacheEntity
 import com.example.spotifylyricsproxy.database.entity.PlaylistCacheJobEntity
-import com.example.spotifylyricsproxy.lyrics.LyricMatcher
-import com.example.spotifylyricsproxy.lyrics.lrclib.LrclibLyricsSource
-import com.example.spotifylyricsproxy.lyrics.lrclib.LyricsSearchRequest
+import com.example.spotifylyricsproxy.lyrics.LyricsRepository
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyWebApiClient
-import com.example.spotifylyricsproxy.spotify.webapi.SpotifyWebApiAuth
 
 class PlaylistPrecacheWorker(
     context: Context,
@@ -38,10 +34,11 @@ class PlaylistPrecacheWorker(
         val playlistName = inputData.getString(KEY_PLAYLIST_NAME) ?: ""
         val accessToken = inputData.getString(KEY_ACCESS_TOKEN) ?: return Result.failure()
 
+        AppSettings.init(applicationContext)
         val db = AppDatabase.getInstance(applicationContext)
         val cacheDao = db.lyricCacheDao()
         val playlistDao = db.playlistCacheJobDao()
-        val lyricsSource = LrclibLyricsSource()
+        val lyricsRepo = LyricsRepository.getInstance(db)
         val api = SpotifyWebApiClient.api
         val authHeader = "Bearer $accessToken"
 
@@ -90,54 +87,20 @@ class PlaylistPrecacheWorker(
                 val artist = parts.getOrElse(1) { "" }
                 val durationMs = parts.getOrElse(2) { "0" }.toLongOrNull() ?: 0
 
-                // Skip if already cached
+                // Reuse cached non-LRC lyrics directly; re-check automatic LRCLIB entries when unofficial sources are enabled
                 val existing = cacheDao.getByTrackId(trackId)
-                if (existing != null && existing.fetchStatus == "success") {
+                val unofficialEnabled = AppSettings.useUnofficialSources.value && AppSettings.cacheUnofficial.value != false
+                val keepExisting = existing != null &&
+                    existing.fetchStatus == "success" &&
+                    !existing.syncedLyrics.isNullOrEmpty() &&
+                    (existing.source != "lrclib" || existing.confidenceScore >= 100 || !unofficialEnabled)
+                if (keepExisting) {
                     cached++
                 } else {
                     try {
-                        val candidates = lyricsSource.search(
-                            LyricsSearchRequest(title, artist, "", durationMs)
-                        )
-                        if (candidates.isNotEmpty()) {
-                            val best = candidates.sortedByDescending {
-                                LyricMatcher.score(it, title, artist, "", durationMs).score
-                            }.first()
-                            val scored = LyricMatcher.score(best, title, artist, "", durationMs)
-                            val synced = scored.syncedLyrics
-                            val status = when {
-                                !synced.isNullOrEmpty() -> "success"
-                                !scored.plainLyrics.isNullOrEmpty() -> "plain_only"
-                                else -> "not_found"
-                            }
-                            cacheDao.upsert(
-                                LyricCacheEntity(
-                                    spotifyTrackId = trackId,
-                                    title = title,
-                                    artist = artist,
-                                    durationMs = durationMs,
-                                    source = "lrclib",
-                                    syncedLyrics = synced,
-                                    plainLyrics = scored.plainLyrics,
-                                    fetchStatus = status,
-                                    confidenceScore = scored.score
-                                )
-                            )
-                            if (status == "success") cached++
-                            else notFound++
-                        } else {
-                            cacheDao.upsert(
-                                LyricCacheEntity(
-                                    spotifyTrackId = trackId,
-                                    title = title,
-                                    artist = artist,
-                                    durationMs = durationMs,
-                                    fetchStatus = "not_found",
-                                    nextRetryAt = System.currentTimeMillis() + 7 * 24 * 60 * 60 * 1000L
-                                )
-                            )
-                            notFound++
-                        }
+                        if (lyricsRepo.precacheTrack(trackId, title, artist, durationMs)) cached++ else notFound++
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e(TAG, "Failed for $title", e)
                         failed++

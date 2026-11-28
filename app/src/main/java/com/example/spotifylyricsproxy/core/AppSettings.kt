@@ -23,6 +23,7 @@ object AppSettings {
     /** Clamp for the global offset stepper: ±5 s. */
     const val GLOBAL_OFFSET_LIMIT_MS = 5_000L
 
+    @Volatile
     private var prefs: SharedPreferences? = null
 
     /** Positive = lyrics later. Added to every song's own offset. */
@@ -33,14 +34,18 @@ object AppSettings {
 
     fun init(context: Context) {
         if (prefs != null) return
-        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        globalOffsetMs.longValue = prefs?.getLong(KEY_GLOBAL_OFFSET, 0L) ?: 0L
-        onboardingDone.value = prefs?.getBoolean(KEY_ONBOARDING_DONE, false) ?: true
-        tourDone.value = prefs?.getBoolean(KEY_TOUR_DONE, false) ?: true
-        followOtherDevices.value = prefs?.getBoolean(KEY_FOLLOW_OTHER, true) ?: true
-        useUnofficialSources.value = prefs?.getBoolean(KEY_USE_UNOFFICIAL, true) ?: true
-        preferWordLyrics.value = prefs?.getBoolean(KEY_PREFER_WORD, true) ?: true
-        cacheUnofficial.value = prefs?.takeIf { it.contains(KEY_CACHE_UNOFFICIAL) }?.getBoolean(KEY_CACHE_UNOFFICIAL, false)
+        synchronized(this) {
+            if (prefs != null) return
+            val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            globalOffsetMs.longValue = p.getLong(KEY_GLOBAL_OFFSET, 0L)
+            onboardingDone.value = p.getBoolean(KEY_ONBOARDING_DONE, false)
+            tourDone.value = p.getBoolean(KEY_TOUR_DONE, false)
+            followOtherDevices.value = p.getBoolean(KEY_FOLLOW_OTHER, true)
+            useUnofficialSources.value = p.getBoolean(KEY_USE_UNOFFICIAL, true)
+            preferWordLyrics.value = p.getBoolean(KEY_PREFER_WORD, true)
+            cacheUnofficial.value = p.getBoolean(KEY_CACHE_UNOFFICIAL, true)
+            prefs = p
+        }
     }
 
     /** False until the player's button tour has been shown once. */
@@ -69,8 +74,8 @@ object AppSettings {
         prefs?.edit()?.putLong("offset|$trackId|$source", value)?.apply()
     }
 
-    /** Whether unofficial lyric sources may be cached locally; null until the user chooses. */
-    val cacheUnofficial = mutableStateOf<Boolean?>(null)
+    /** Whether unofficial lyric sources may be cached locally; on by default unless the user declines. */
+    val cacheUnofficial = mutableStateOf<Boolean?>(true)
 
     /** Follow (and control) playback on other Spotify Connect devices through the Web API. */
     val followOtherDevices = mutableStateOf(true)

@@ -9,11 +9,14 @@ import com.example.spotifylyricsproxy.SpotifyAuthHolder
 import com.example.spotifylyricsproxy.ui.playback.PlayRequestHolder
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyPlaylistItem
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyWebApiClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class PlaylistTrack(
     val id: String,
@@ -53,16 +56,23 @@ class PlaylistViewModel(application: Application) : AndroidViewModel(application
     private val _trackProgress = MutableStateFlow<Pair<Int, Int>?>(null) // (loaded, total)
     val trackProgress: StateFlow<Pair<Int, Int>?> = _trackProgress.asStateFlow()
 
+    private var selectTracksJob: Job? = null
+
     init {
-        // Try to load playlists immediately; if token is null, trigger auth
-        triggerAuthIfNeeded()
-        loadPlaylists()
-        // Retry when token becomes available after a fresh app start
-        viewModelScope.launch {
-            while (SpotifyAuthHolder.accessToken == null) {
-                delay(500)
-            }
+        if (SpotifyAuthHolder.accessToken != null) {
             loadPlaylists()
+        } else {
+            triggerAuthIfNeeded()
+            // Wait up to 60s for auth callback without spinning indefinitely if user cancels.
+            viewModelScope.launch {
+                val gotToken = withTimeoutOrNull(60_000L) {
+                    while (SpotifyAuthHolder.accessToken == null) {
+                        delay(500)
+                    }
+                    true
+                } == true
+                if (gotToken) loadPlaylists()
+            }
         }
     }
 
@@ -136,12 +146,14 @@ class PlaylistViewModel(application: Application) : AndroidViewModel(application
 
     fun selectPlaylist(playlist: SpotifyPlaylistItem) {
         val t = token() ?: return
+        selectTracksJob?.cancel()
         _selectedPlaylist.value = playlist
         _tracks.value = emptyList()
         _loadingTracks.value = true
         _error.value = null
         _trackProgress.value = null
-        viewModelScope.launch {
+        selectTracksJob = viewModelScope.launch {
+            val self = coroutineContext[Job]
             try {
                 val allTracks = mutableListOf<PlaylistTrack>()
                 var offset = 0
@@ -178,16 +190,19 @@ class PlaylistViewModel(application: Application) : AndroidViewModel(application
                     val loaded = allTracks.size
                     _tracks.value = allTracks.toList()
                     _trackProgress.value = loaded to total
-                    // If the batch returned fewer items than the limit, we're done
                     if (response.items.size < PAGE_LIMIT) break
                 }
                 Log.i(TAG, "Loaded ${allTracks.size}/$total tracks for ${playlist.name}")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load tracks", e)
                 _error.value = getApplication<Application>().getString(R.string.playlist_load_failed)
             } finally {
-                _loadingTracks.value = false
-                _trackProgress.value = null
+                if (selectTracksJob === self) {
+                    _loadingTracks.value = false
+                    _trackProgress.value = null
+                }
             }
         }
     }

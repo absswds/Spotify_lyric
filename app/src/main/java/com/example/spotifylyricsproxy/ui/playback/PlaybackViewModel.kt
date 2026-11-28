@@ -25,6 +25,8 @@ import com.example.spotifylyricsproxy.spotify.remote.SpotifyRemoteRepository
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyTrackInfo
 import com.spotify.sdk.android.auth.AuthorizationRequest
 import com.spotify.sdk.android.auth.AuthorizationResponse
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -44,7 +46,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     private val clientId = com.example.spotifylyricsproxy.BuildConfig.SPOTIFY_CLIENT_ID
     private val redirectUri = "spotifylyricsproxy://callback"
 
-    private val repository = SpotifyRemoteRepository(application, clientId, redirectUri)
+    private val repository = SpotifyRemoteRepository.getInstance(application, clientId, redirectUri)
     private val db = AppDatabase.getInstance(application)
     private val lyricsRepo = LyricsRepository.getInstance(db)
     private val clock = PlaybackClock()
@@ -136,8 +138,9 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     val showCandidatePicker: StateFlow<Boolean> = _showCandidatePicker.asStateFlow()
 
     private var lastFetchedTrackId: String = ""
-    private var authTokenReceived: Boolean = false
     private var pendingConnectionOnResume: Boolean = false
+    private var connectLaunchJob: Job? = null
+    @Volatile private var uiForeground: Boolean = true
 
     // ---- Mobile data / connectivity ----
 
@@ -149,7 +152,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     private var currentMeteredState: MeteredState = MeteredState.NONE
 
     init {
-        repository.tryConnect()
+        repository.attach(isService = false)
+        repository.setUiForeground(true)
         startClock()
         observeTrackChanges()
         observePlayRequests()
@@ -167,18 +171,27 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 LyricsForegroundService.setMeteredState(state)
             }
         }
-        // Auto-search on startup: wait for App Remote to connect and provide a
-        // valid track, then search for lyrics. Uses a reactive observe approach
-        // so it works regardless of timing (App Remote may fire late).
+        // Auto-fetch on startup if the foreground service hasn't loaded lyrics yet:
+        // check cache first via fetchLyrics and honor mobile-data policy.
         viewModelScope.launch {
-            // Give the initial connection a moment
             delay(2000)
             val track: SpotifyTrackInfo = repository.currentTrack.first { t ->
                 t.trackId.isNotBlank() && t.title.isNotBlank()
             }
-            if (lyricsRepo.parsedLyrics.value.isEmpty()) {
-                Log.i(TAG, "Auto-search triggered for '${track.title}' (${track.trackId.take(8)})")
-                reSearchLyrics()
+            if (lyricsRepo.parsedLyrics.value.isEmpty() && lyricsRepo.lyricStatus.value is LyricStatus.Idle) {
+                val state = currentMeteredState
+                val allowOnline = state == MeteredState.UNMETERED ||
+                    (state == MeteredState.METERED && LyricDisplayPreferences.effectiveMobileDataChoice() == "allow")
+                Log.i(TAG, "Auto-fetch triggered for '${track.title}' (${track.trackId.take(8)}) allowOnline=$allowOnline")
+                lyricsRepo.fetchLyrics(
+                    trackId = track.trackId,
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    durationMs = track.durationMs,
+                    forceOnline = false,
+                    allowOnline = allowOnline
+                )
             }
         }
     }
@@ -230,8 +243,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun handleAuthResponse(response: AuthorizationResponse) {
-        if (authTokenReceived) return
-        authTokenReceived = true
+        if (response.type != AuthorizationResponse.Type.TOKEN) return
         android.util.Log.i("PlaybackVM", "Auth token received")
         repository.tryConnect()
     }
@@ -318,10 +330,10 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         // doesn't have to do it manually.
         pendingConnectionOnResume = true
         repository.forceReconnect()
-        // If connection fails (e.g. Spotify not running), auto-open Spotify
-        // so the user doesn't get stuck with "no response".
-        viewModelScope.launch {
+        connectLaunchJob?.cancel()
+        connectLaunchJob = viewModelScope.launch {
             kotlinx.coroutines.delay(3000)
+            if (!uiForeground) return@launch
             val state = repository.connectionState.value
             if (state is SpotifyConnectionState.Disconnected ||
                 state is SpotifyConnectionState.Error ||
@@ -355,12 +367,14 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     private var pausedAt = 0L
 
     fun onPause() {
-        repository.webPollEnabled = false
+        uiForeground = false
+        repository.setUiForeground(false)
         pausedAt = android.os.SystemClock.elapsedRealtime()
     }
 
     fun onResume() {
-        repository.webPollEnabled = true
+        uiForeground = true
+        repository.setUiForeground(true)
         if (pendingConnectionOnResume) {
             pendingConnectionOnResume = false
             android.util.Log.i("PlaybackVM", "onResume: retrying connection after opening Spotify")
@@ -494,7 +508,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             lyricsRepo.fetchLyrics(
                 trackId = t.trackId, title = t.title, artist = t.artist,
-                album = t.album, durationMs = t.durationMs, forceOnline = false
+                album = t.album, durationMs = t.durationMs, forceOnline = false, allowOnline = false
             )
         }
     }
@@ -566,6 +580,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun syncChineseFormFromTarget(lang: String) {
+        if (!_isTranslationEnabled.value) return
         // "below" keeps the lyrics as-is; the converted text goes in the translation line.
         if (LyricDisplayPreferences.chineseConvertMode.value == "below") {
             LyricDisplayPreferences.setChineseForm("original")
@@ -573,7 +588,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
         when (lang) {
             "zh-TW" -> LyricDisplayPreferences.setChineseForm("traditional")
-            else -> LyricDisplayPreferences.setChineseForm("simplified")
+            "zh" -> LyricDisplayPreferences.setChineseForm("simplified")
+            else -> LyricDisplayPreferences.setChineseForm("original")
         }
     }
 
@@ -613,6 +629,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 // Full translation covers every line; only fall back to per-line
                 // translation when the full pass is not running or failed.
                 if (fullTranslationJob?.isActive == true) {
+                    _translatedLine.value = null
                     return@collect
                 }
                 translationJob?.cancel()
@@ -743,6 +760,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                     val cur = lyricsRepo.currentLine.value
                     if (cur != null) translateCurrentLine(cur.text)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Full translation failed", e)
                 _fullTranslation.value = null
@@ -764,6 +783,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 }
                 val translated = translationService.translate(text, detected, target)
                 _translatedLine.value = translated
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 _translatedLine.value = null
             }
@@ -772,7 +793,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         super.onCleared()
-        repository.disconnect()
+        repository.detach(isService = false)
         translationService.onCleared()
     }
 }

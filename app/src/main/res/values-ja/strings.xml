@@ -408,6 +408,7 @@
     <string name="match_very_close">とても近い</string>
     <string name="match_close">近い</string>
     <string name="match_possible">可能性あり</string>
+    <string name="match_weak">不確か、確認してください</string>
     <string name="tour_menu_quick_title">クイック切り替え</string>
     <string name="tour_menu_quick_desc">配置、ぼかし、一語ずつのハイライト（歌詞に単語タイミングがある場合のみ）。</string>
     <string name="tour_menu_research_title">歌詞を再検索</string>

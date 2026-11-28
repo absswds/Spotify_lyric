@@ -1,7 +1,10 @@
 package com.example.spotifylyricsproxy.ui.playback
 
 import android.graphics.Bitmap
-import android.icu.text.Transliterator
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
+import com.example.spotifylyricsproxy.core.ChineseConverter
+import com.example.spotifylyricsproxy.ui.common.Haptics
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -120,30 +123,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import kotlin.math.cos
 import kotlin.math.sin
 
-private val cnTransliterator: Transliterator by lazy {
-    Transliterator.getInstance("Simplified-Traditional")
-}
-private val cnToSimplified: Transliterator by lazy {
-    Transliterator.getInstance("Traditional-Simplified")
-}
-private val cnLock = Any()
-
 /**
  * Convert Chinese text between simplified and traditional forms based on [targetForm].
  * - "traditional": converts simplified→traditional
  * - "simplified": converts traditional→simplified
  * - anything else: no-op
  */
-internal fun convertChineseForm(text: String, targetForm: String): String {
-    synchronized(cnLock) {
-        return try {
-            when (targetForm) {
-                "traditional" -> cnTransliterator.transliterate(text)
-                "simplified" -> cnToSimplified.transliterate(text)
-                else -> text  // "original" — leave as-is from the source
-            }
-        } catch (_: Exception) { text }
-    }
+internal fun convertChineseForm(text: String, targetForm: String): String = when (targetForm) {
+    "traditional" -> ChineseConverter.toTraditional(text)
+    "simplified" -> ChineseConverter.toSimplified(text)
+    else -> text
 }
 
 // ---------------------------------------------------------------------------
@@ -155,15 +144,33 @@ private const val MESH_SRC = 24
 private const val MESH_W = 64
 private const val MESH_H = 40
 
+private fun meshSourceBitmap(bitmap: Bitmap, size: Int): Bitmap? {
+    if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
+    var softCopy: Bitmap? = null
+    return try {
+        val soft = if (bitmap.config == Bitmap.Config.HARDWARE) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)?.also { softCopy = it } ?: return null
+        } else bitmap
+        Bitmap.createScaledBitmap(soft, size, size, true)
+    } catch (_: Exception) {
+        null
+    } finally {
+        softCopy?.recycle()
+    }
+}
+
 private class MeshPoint(val u: Float, val v: Float, val phase: Float, val speed: Float, val radius: Float)
 
 /** Cover shrunk to MESH_SRC², read once per bitmap. Hardware bitmaps are copied first. */
-private fun meshSourcePixels(bitmap: Bitmap): IntArray? = try {
-    val soft = if (bitmap.config == Bitmap.Config.HARDWARE) bitmap.copy(Bitmap.Config.ARGB_8888, false) else bitmap
-    val small = Bitmap.createScaledBitmap(soft, MESH_SRC, MESH_SRC, true)
-    IntArray(MESH_SRC * MESH_SRC).also { small.getPixels(it, 0, MESH_SRC, 0, 0, MESH_SRC, MESH_SRC) }
-} catch (_: Exception) {
-    null
+private fun meshSourcePixels(bitmap: Bitmap): IntArray? {
+    val small = meshSourceBitmap(bitmap, MESH_SRC) ?: return null
+    return try {
+        IntArray(MESH_SRC * MESH_SRC).also { small.getPixels(it, 0, MESH_SRC, 0, 0, MESH_SRC, MESH_SRC) }
+    } catch (_: Exception) {
+        null
+    } finally {
+        if (small !== bitmap) small.recycle()
+    }
 }
 
 /** Bilinear read from the shrunk cover, then boosted saturation and darkened so white lyrics stay legible. */
@@ -225,6 +232,9 @@ internal fun MeshGradientBackground(
 ) {
     val source = remember(albumArt) { albumArt?.let(::meshSourcePixels) }
     val target = remember { Bitmap.createBitmap(MESH_W, MESH_H, Bitmap.Config.ARGB_8888) }
+    DisposableEffect(target) {
+        onDispose { target.recycle() }
+    }
     val image = remember(target) { target.asImageBitmap() }
     val pixels = remember { IntArray(MESH_W * MESH_H) }
     val grid = remember { Array(MESH_GRID * MESH_GRID) { FloatArray(3) } }
@@ -241,6 +251,8 @@ internal fun MeshGradientBackground(
         }
     }
     var time by remember { mutableFloatStateOf(0f) }
+    var lastRenderedTime by remember { mutableFloatStateOf(-1f) }
+    var lastRenderedSrc by remember { mutableStateOf<IntArray?>(null) }
     LaunchedEffect(animate, source) {
         if (!animate || source == null) return@LaunchedEffect
         var last = 0L
@@ -263,8 +275,12 @@ internal fun MeshGradientBackground(
             drawRect(Brush.verticalGradient(listOf(palette.mid, palette.deep)))
             return@Canvas
         }
-        renderMesh(src, points, time, grid, pixels)
-        target.setPixels(pixels, 0, MESH_W, 0, 0, MESH_W, MESH_H)
+        if (src !== lastRenderedSrc || time != lastRenderedTime) {
+            renderMesh(src, points, time, grid, pixels)
+            target.setPixels(pixels, 0, MESH_W, 0, 0, MESH_W, MESH_H)
+            lastRenderedSrc = src
+            lastRenderedTime = time
+        }
         drawImage(
             image = image,
             srcSize = IntSize(MESH_W, MESH_H),
@@ -505,6 +521,7 @@ fun ImmersiveLyricsBlock(
     config: LyricDisplayConfig,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    targetTranslationLang: String = "zh",
     onAllowMobileData: () -> Unit = {},
     onDenyMobileData: () -> Unit = {},
     onSearchManually: (() -> Unit)? = null,
@@ -540,6 +557,7 @@ fun ImmersiveLyricsBlock(
                             currentLine = currentLine,
                             translatedLine = translatedLine,
                             isTranslationEnabled = isTranslationEnabled,
+                            targetTranslationLang = targetTranslationLang,
                             isPlaying = isPlaying,
                             positionMs = positionMs,
                             config = config,
@@ -581,6 +599,7 @@ private fun SyncedLyricsList(
     currentLine: LrcLine?,
     translatedLine: String?,
     isTranslationEnabled: Boolean,
+    targetTranslationLang: String,
     isPlaying: Boolean,
     positionMs: () -> Long,
     config: LyricDisplayConfig,
@@ -591,6 +610,7 @@ private fun SyncedLyricsList(
 ) {
     val listState = remember(lines) { LazyListState() }
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     val currentIndex = currentLine?.let { lines.indexOf(it) } ?: -1
     val smoothPosition = rememberSmoothPosition(isPlaying, positionMs)
     var lastUserScrollAt by remember(lines) { mutableLongStateOf(0L) }
@@ -626,7 +646,9 @@ private fun SyncedLyricsList(
         if (browsing) {
             val wait = USER_SCROLL_HOLD_MS - (android.os.SystemClock.uptimeMillis() - lastUserScrollAt)
             if (wait > 0) delay(wait)
-            if (listState.isScrollInProgress) return@LaunchedEffect
+            while (listState.isScrollInProgress) {
+                delay(120)
+            }
             browsing = false
         }
         followCurrent(immediate = listState.layoutInfo.visibleItemsInfo.isEmpty())
@@ -677,19 +699,26 @@ private fun SyncedLyricsList(
                         config = lineConfig,
                         textScale = textScale,
                         onClick = {
+                            Haptics.tick(view)
                             browsing = false
                             onSeek(line.startMs)
                         }
                     )
-                    // Like Lyricify: every line carries its translation; the current one is
-                    // brighter. Other lines only have the translation shipped with the lyrics.
-                    val lineTranslation = if (isCurrent) translatedLine else line.translation
+                    val shippedAllowed = targetTranslationLang == "zh" || targetTranslationLang == "zh-TW"
+                    val lineTranslation = when {
+                        isCurrent -> translatedLine
+                        shippedAllowed -> line.translation?.let {
+                            val form = if (targetTranslationLang == "zh-TW") "traditional" else "simplified"
+                            convertChineseForm(it, form)
+                        }
+                        else -> null
+                    }
                     if (isTranslationEnabled && !lineTranslation.isNullOrBlank()) {
                         val tAlpha by animateFloatAsState(
                             if (isCurrent) 0.7f else 0.28f, tween(450), label = "translationAlpha"
                         )
                         Text(
-                            text = convertChineseForm(lineTranslation, lineConfig.chineseForm),
+                            text = lineTranslation,
                             fontSize = 16.sp * textScale,
                             lineHeight = 23.sp * textScale,
                             color = Color.White.copy(alpha = tAlpha),
@@ -948,15 +977,10 @@ private fun SweepText(
     // Clip box per character: its own width, and its own row's height so a wrapped
     // line never draws the neighbouring row's glyphs (the "ghost" under line one).
     // Only the outer edges get extra room for the lift.
-    val boxes = remember(layout, lift, fontPx) {
-        layout?.let { l ->
-            // Rows split just below each baseline, so descenders (g, y, p) stay
-            // with their own row even when the line height is tight.
+    val boxes = remember(layout, text, lift, fontPx) {
+        layout?.takeIf { it.layoutInput.text.length == text.length }?.let { l ->
             fun split(row: Int) = rowSplit(l, row, fontPx)
             List(text.length) { i ->
-                // Spaces have no ink, and the one at a wrap point reports a box spanning most
-                // of the row: drawing it at its (unsung) word's lift repeated the whole sung
-                // part of the row a few pixels lower, the doubled text on wrapped lines.
                 if (text[i].isWhitespace()) return@List Rect.Zero
                 val row = l.getLineForOffset(i)
                 val b = l.getBoundingBox(i)
@@ -1118,6 +1142,7 @@ fun ImmersiveSeekControl(
     var dragDistancePx by remember { mutableFloatStateOf(0f) }
     var collapseJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     val expansion by animateFloatAsState(
         targetValue = if (isScrubbing) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 380f),
@@ -1155,9 +1180,11 @@ fun ImmersiveSeekControl(
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             dragDistancePx += dragAmount
-                            scrubProgress = (dragStartProgress + dragDistancePx / size.width).coerceIn(0f, 1f)
+                            val w = size.width.coerceAtLeast(1)
+                            scrubProgress = (dragStartProgress + dragDistancePx / w).coerceIn(0f, 1f)
                         },
                         onDragEnd = {
+                            Haptics.confirm(view)
                             onSeek((scrubProgress * durationMs).toLong())
                             collapseAfter(650)
                         },
@@ -1236,6 +1263,7 @@ internal fun AppleProgressBar(
     scale: Float = 1f
 ) {
     val safeDuration = durationMs.coerceAtLeast(1L)
+    val view = LocalView.current
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val fraction = dragFraction ?: (positionMs.toFloat() / safeDuration).coerceIn(0f, 1f)
     val thickness by animateDpAsState(
@@ -1252,18 +1280,27 @@ internal fun AppleProgressBar(
                 .pointerInput(durationMs) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
-                        var f = (down.position.x / size.width).coerceIn(0f, 1f)
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        var f = (down.position.x / width).coerceIn(0f, 1f)
                         dragFraction = f
                         down.consume()
+                        var completedNormally = false
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            f = (change.position.x / size.width).coerceIn(0f, 1f)
+                            if (!change.pressed) {
+                                completedNormally = !change.isConsumed
+                                break
+                            }
+                            if (change.isConsumed) break
+                            f = (change.position.x / width).coerceIn(0f, 1f)
                             dragFraction = f
                             change.consume()
                         }
-                        if (durationMs > 0) onSeek((f * durationMs).toLong())
+                        if (completedNormally && durationMs > 0) {
+                            Haptics.confirm(view)
+                            onSeek((f * durationMs).toLong())
+                        }
                         dragFraction = null
                     }
                 }

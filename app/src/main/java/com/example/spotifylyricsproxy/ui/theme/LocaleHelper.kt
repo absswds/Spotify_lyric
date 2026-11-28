@@ -17,10 +17,14 @@ object LocaleHelper {
     private const val PREFS_NAME = "theme_prefs"
     private const val KEY_LOCALE = "app_locale"
     private const val SYSTEM = "system"
+    private val systemDefaultLocale: Locale = Locale.getDefault()
 
     fun wrap(context: Context): Context {
         val saved = getSavedLocale(context)
-        if (saved == SYSTEM) return context
+        if (saved == SYSTEM) {
+            Locale.setDefault(systemDefaultLocale)
+            return context
+        }
 
         val targetLocale = when (saved) {
             "zh" -> Locale.CHINESE

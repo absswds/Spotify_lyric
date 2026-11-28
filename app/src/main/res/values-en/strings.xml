@@ -408,6 +408,7 @@
     <string name="match_very_close">Very close</string>
     <string name="match_close">Close</string>
     <string name="match_possible">Possible match</string>
+    <string name="match_weak">Uncertain, please check</string>
     <string name="tour_menu_quick_title">Quick toggles</string>
     <string name="tour_menu_quick_desc">Alignment, blur, and word-by-word highlighting (only when the lyrics have word timing).</string>
     <string name="tour_menu_research_title">Search lyrics again</string>

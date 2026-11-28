@@ -37,4 +37,11 @@ class KrcDecoderTest {
         val enc = "krc1".toByteArray() + ByteArray(z.size) { i -> (z[i].toInt() xor key[i % 16]).toByte() }
         assertEquals(krc, KrcDecoder.decrypt(Base64.getEncoder().encodeToString(enc)))
     }
+
+    @Test
+    fun `decrypt handles short input without throwing NegativeArraySizeException`() {
+        assertEquals("", KrcDecoder.decrypt(""))
+        assertEquals("", KrcDecoder.decrypt(Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3))))
+        assertEquals("", KrcDecoder.decrypt(Base64.getEncoder().encodeToString("krc1".toByteArray())))
+    }
 }

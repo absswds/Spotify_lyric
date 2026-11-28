@@ -26,11 +26,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +80,7 @@ import com.example.spotifylyricsproxy.R
 import com.example.spotifylyricsproxy.core.AppSettings
 import com.example.spotifylyricsproxy.database.AppDatabase
 import com.example.spotifylyricsproxy.spotify.remote.AlbumArtCache
+import com.example.spotifylyricsproxy.ui.common.Haptics
 import com.example.spotifylyricsproxy.ui.playback.LyricDisplayPreferences
 import com.example.spotifylyricsproxy.ui.theme.ThemePreferences
 import kotlinx.coroutines.Dispatchers
@@ -125,7 +132,8 @@ fun SettingsScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
             contentAlignment = Alignment.TopCenter
         ) {
             Column(
@@ -497,15 +505,22 @@ private fun ChoiceRow(options: List<Pair<String, String>>, selected: String, onS
 /** −/+ stepper in 0.1 s increments. */
 @Composable
 private fun Stepper(valueMs: Long, onChange: (Long) -> Unit) {
+    val view = LocalView.current
     Row(verticalAlignment = Alignment.CenterVertically) {
-        StepButton("−") { onChange(-100) }
+        StepButton("−") {
+            Haptics.tick(view)
+            onChange(-100)
+        }
         Text(
             text = String.format(Locale.US, "%+.1f s", valueMs / 1000f).replace("+0.0", "0.0"),
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(min = 60.dp)
         )
-        StepButton("+") { onChange(100) }
+        StepButton("+") {
+            Haptics.tick(view)
+            onChange(100)
+        }
     }
 }
 

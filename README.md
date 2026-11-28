@@ -72,6 +72,7 @@ Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Flui
 
 - LRCLIB, AMLL and manual lyrics are cached for offline use.
 - Lyrics from unofficial sources (NetEase, QQ Music, Kugou) are on by default, with a dedicated onboarding page explaining their use and responsibility; turn them off in onboarding or Settings to use LRCLIB and AMLL only. They stay in memory by default and are cached on the device only after you agree in the onboarding guide (changeable in Settings). The cache is for your own viewing; do not share or export it.
+- Playlist pre-caching searches the same sources as playback. It includes NetEase, QQ Music and Kugou only when you allowed caching them; otherwise it uses LRCLIB and AMLL.
 - Offline mode: when App Remote can't connect, the app reads Spotify's own MediaSession through [notification access](#permissions).
 
 ### Playback on another device (Spotify Connect)

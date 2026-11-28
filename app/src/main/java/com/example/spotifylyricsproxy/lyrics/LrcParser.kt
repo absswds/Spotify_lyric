@@ -19,8 +19,9 @@ import kotlin.math.abs
  */
 object LrcParser {
 
-    // Matches [mm:ss.xx] or [mm:ss.xxx]
-    private val LINE_REGEX = Regex("""\[(\d{2}):(\d{2})\.(\d{2,3})](.*)""")
+    // Matches leading timestamp tags [mm:ss.xx] or [mm:ss.xxx]
+    private val TIMESTAMP_REGEX = Regex("""\[(\d{2,}):(\d{2})\.(\d{2,3})]""")
+    private val LINE_REGEX = Regex("""((?:\[\d{2,}:\d{2}\.\d{2,3}])+)(.*)""")
     private val YRC_LINE = Regex("""^\[(\d+),(\d+)](.*)$""")
     // Word text runs to the next timing tag, so a literal "(" in a word survives.
     private val YRC_WORD = Regex("""\((\d+),(\d+),\d+\)(.*?)(?=\(\d+,\d+,\d+\)|$)""")
@@ -31,14 +32,15 @@ object LrcParser {
      *   gets the translation whose timestamp is closest to its own (within 1 s).
      */
     fun parse(lrcText: String, translationLrc: String? = null): List<LrcLine> {
-        val trimmed = lrcText.trimStart()
+        val cleaned = lrcText.removePrefix("\uFEFF")
+        val trimmed = cleaned.trimStart()
         val lines = stripLeadingCredits(when {
             trimmed.startsWith("<tt") || trimmed.startsWith("<?xml") -> parseTtml(trimmed)
-            lrcText.lineSequence().any { YRC_LINE.matches(it.trim()) } -> assignSpeakers(parseYrc(lrcText))
-            else -> assignSpeakers(parseLrc(lrcText))
+            cleaned.lineSequence().any { YRC_LINE.matches(it.trim()) } -> assignSpeakers(parseYrc(cleaned))
+            else -> assignSpeakers(parseLrc(cleaned))
         })
         if (translationLrc.isNullOrBlank()) return lines
-        val translated = parseLrc(translationLrc).filter { it.text.isNotBlank() }
+        val translated = parseLrc(translationLrc.removePrefix("\uFEFF")).filter { it.text.isNotBlank() }
         if (translated.isEmpty()) return lines
         return lines.map { line ->
             if (line.translation != null) return@map line
@@ -47,19 +49,12 @@ object LrcParser {
         }
     }
 
-    // A short role label ("和声编写", "录音工程", "Bass") before a colon. The label only has
-    // to contain one of the roles, so compound titles like "录音助理" are caught too.
     private val CREDIT_LINE = Regex(
         """^\s*[^:：]{0,8}?(作?[词詞曲]|[编編]曲|[编編]写|[编編]寫|制作|製作|监制|監製|混音|[录錄]音|母[带帶]|[和合][声聲音唱]|伴唱|吉他|[贝貝]斯|鼓|[键鍵]盘|[键鍵]盤|弦乐|弦樂|钢琴|鋼琴|合成器|配唱|人声|人聲|[统統]筹|[企策]划|[企策]劃|[发發]行|出品|版权|版權|OP|SP|ISRC|Lyrics?|Lyricist|Music|Composer|Arrang|Producer|Produced|Written|Words|Vocal|Guitar|Bass|Drums?|Keyboards?|Piano|Strings?|Mix|Master|Record|Engineer)[^:：]{0,8}\s*[:：]""",
         RegexOption.IGNORE_CASE
     )
     private val TITLE_LINE = Regex("""^.{1,40}\s[-–—]\s.{1,40}$""")
 
-    /**
-     * Credit lines ("词: …", "作曲: …") and a leading "Artist - Title" line are not sung:
-     * drop them from the start of the lyrics so they are neither lit up word by word nor
-     * shown on the media card as the current line.
-     */
     internal fun stripLeadingCredits(lines: List<LrcLine>): List<LrcLine> {
         var i = 0
         val limit = minOf(lines.size, 30)
@@ -73,19 +68,12 @@ object LrcParser {
             }
             i++
         }
-        // A lone "A - B" first line without any credits could be a real lyric: keep it.
         return if (i > 0 && (seenCredit || i > 1)) lines.drop(i) else lines
     }
 
-    // "Jay:" / "aMEI：" / "合:" on a line of its own marks who sings the following lines.
     private val SPEAKER_LABEL = Regex("""^\s*([^:：\s][^:：]{0,15}?)\s*[:：]\s*$""")
     private val GROUP_LABELS = setOf("合", "合唱", "齐", "齊", "all", "both", "together", "男女", "全", "chorus")
 
-    /**
-     * Duets in line-synced lyrics are marked with speaker label lines. Remove those lines
-     * (they are not sung and should not be translated) and put the second singer's lines
-     * on the opposite side; group parts stay on the main side.
-     */
     internal fun assignSpeakers(lines: List<LrcLine>): List<LrcLine> {
         val inlineLabels = inlineSpeakers(lines)
         if (inlineLabels.isEmpty() && lines.none { SPEAKER_LABEL.matches(it.text) }) return lines
@@ -113,12 +101,10 @@ object LrcParser {
         return out
     }
 
-    // "王菲：歌词" — a speaker name at the start of a sung line.
     private val INLINE_LABEL = Regex("""^\s*([^:：\s][^:：]{0,9}?)\s*[:：]\s*(?=\S)""")
     private val CREDIT_WORDS = listOf("词", "詞", "曲", "编", "編", "制作", "製作", "混音", "录音", "錄音", "监制", "監製",
         "lyrics", "music", "composer", "arrange", "produc", "作")
 
-    /** Inline labels that look like singers: repeated at least twice and not credits. */
     private fun inlineSpeakers(lines: List<LrcLine>): Set<String> {
         val labels = lines.mapNotNull { l ->
             if (SPEAKER_LABEL.matches(l.text)) null
@@ -126,7 +112,6 @@ object LrcParser {
         }.filter { key -> CREDIT_WORDS.none { key.contains(it) } }
         val counts = labels.groupingBy { it }.eachCount()
         val named = counts.filter { (k, n) -> n >= 2 && k !in GROUP_LABELS }.keys
-        // Only a duet if at least two different singers are named.
         if (named.size < 2) return emptySet()
         return named + counts.keys.filter { it in GROUP_LABELS }
     }
@@ -134,34 +119,44 @@ object LrcParser {
     /** Drop the first [n] characters of the text, and the words that covered them. */
     private fun stripPrefix(line: LrcLine, n: Int): LrcLine {
         if (line.words.isEmpty()) return line.copy(text = line.text.substring(n))
-        var consumed = 0
-        val words = line.words.dropWhile { w ->
-            val drop = consumed + w.text.length <= n
-            if (drop) consumed += w.text.length
-            drop
+        var remaining = n
+        val outWords = ArrayList<LyricWord>(line.words.size)
+        for (w in line.words) {
+            if (remaining <= 0) {
+                outWords.add(w)
+            } else if (w.text.length <= remaining) {
+                remaining -= w.text.length
+            } else {
+                val trimmed = w.text.substring(remaining)
+                remaining = 0
+                if (trimmed.isNotEmpty()) outWords.add(w.copy(text = trimmed))
+            }
         }
-        return line.copy(text = words.joinToString("") { it.text }, words = words)
+        return line.copy(text = outWords.joinToString("") { it.text }, words = outWords)
     }
 
     fun hasSyncedLyrics(lrcText: String): Boolean {
-        return LINE_REGEX.containsMatchIn(lrcText) || parse(lrcText).isNotEmpty()
+        return TIMESTAMP_REGEX.containsMatchIn(lrcText) || parse(lrcText).isNotEmpty()
     }
 
     private fun parseLrc(lrcText: String): List<LrcLine> {
-        return lrcText.lines()
-            .mapNotNull { line ->
-                LINE_REGEX.matchEntire(line.trim())?.let { match ->
-                    val minutes = match.groupValues[1].toLong()
-                    val seconds = match.groupValues[2].toLong()
-                    var millis = match.groupValues[3].toLong()
-                    // Normalize 2-digit millis (e.g. "20" -> 200ms)
-                    if (millis < 100) millis *= 10
-                    val startMs = minutes * 60_000 + seconds * 1_000 + millis
-                    val text = match.groupValues[4].trim()
-                    LrcLine(startMs, text)
-                }
+        val result = ArrayList<LrcLine>()
+        for (rawLine in lrcText.lines()) {
+            val match = LINE_REGEX.matchEntire(rawLine.trim()) ?: continue
+            val tagsPart = match.groupValues[1]
+            val text = match.groupValues[2].trim()
+            for (tag in TIMESTAMP_REGEX.findAll(tagsPart)) {
+                val minutes = tag.groupValues[1].toLong()
+                val seconds = tag.groupValues[2].toLong()
+                val rawMillis = tag.groupValues[3]
+                var millis = rawMillis.toLong()
+                // Normalize 2-digit centiseconds (e.g. "20" -> 200ms); keep 3-digit millis as-is ("050" -> 50ms).
+                if (rawMillis.length == 2) millis *= 10
+                val startMs = minutes * 60_000 + seconds * 1_000 + millis
+                result.add(LrcLine(startMs, text))
             }
-            .sortedBy { it.startMs }
+        }
+        return result.sortedBy { it.startMs }
     }
 
     /** NetEase YRC. Metadata lines are JSON (`{"t":…}`) and are skipped. */
@@ -183,20 +178,18 @@ object LrcParser {
             .toList()
     }
 
-    /**
-     * TTML as published by the AMLL TTML DB. Each `<p>` is a line, each timed `<span>` a
-     * word; untimed text between spans (spaces) is appended to the previous word.
-     * Translation / romanisation / background-vocal spans (`ttm:role`) are skipped.
-     * Uses javax.xml DOM, available on both Android and the JVM unit-test runtime.
-     */
     private fun parseTtml(text: String): List<LrcLine> {
         val doc = try {
-            DocumentBuilderFactory.newInstance().newDocumentBuilder()
-                .parse(InputSource(StringReader(text)))
+            val factory = DocumentBuilderFactory.newInstance().apply {
+                runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+                runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+                runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+                runCatching { isExpandEntityReferences = false }
+            }
+            factory.newDocumentBuilder().parse(InputSource(StringReader(text)))
         } catch (_: Exception) {
             return emptyList()
         }
-        // iTunes-style block: <translations><translation><text for="L1">…</text>…
         val blockTranslations = HashMap<String, String>()
         val texts = doc.getElementsByTagName("text")
         for (i in 0 until texts.length) {
@@ -218,6 +211,7 @@ object LrcParser {
             if (mainAgent == null) mainAgent = agent
 
             val words = mutableListOf<LyricWord>()
+            val plainSegments = StringBuilder()
             var translation: String? = blockTranslations[p.getAttribute("itunes:key")]
             val children = p.childNodes
             for (c in 0 until children.length) {
@@ -225,28 +219,35 @@ object LrcParser {
                 when {
                     node is Element && node.tagName == "span" -> {
                         if (node.hasAttribute("ttm:role")) {
-                            // AMLL inline translation: <span ttm:role="x-translation">…</span>
                             if (node.getAttribute("ttm:role") == "x-translation" && translation == null) {
                                 translation = node.textContent?.trim()?.takeIf { it.isNotEmpty() }
                             }
                             continue
                         }
-                        val ws = parseTime(node.getAttribute("begin")) ?: continue
-                        val we = parseTime(node.getAttribute("end")) ?: ws
+                        val ws = parseTime(node.getAttribute("begin"))
                         val t = node.textContent.orEmpty()
-                        if (t.isNotEmpty()) words.add(LyricWord(ws, we.coerceAtLeast(ws), t))
+                        if (ws != null) {
+                            val we = parseTime(node.getAttribute("end")) ?: ws
+                            if (t.isNotEmpty()) words.add(LyricWord(ws, we.coerceAtLeast(ws), t))
+                        } else if (t.isNotEmpty()) {
+                            plainSegments.append(t)
+                        }
                     }
-                    node.nodeType == Node.TEXT_NODE && words.isNotEmpty() -> {
+                    node.nodeType == Node.TEXT_NODE -> {
                         val t = node.nodeValue.orEmpty()
-                        if (t.isNotEmpty()) {
-                            val last = words.removeAt(words.lastIndex)
-                            words.add(last.copy(text = last.text + t.replace(WHITESPACE, " ")))
+                        if (words.isNotEmpty()) {
+                            if (t.isNotEmpty()) {
+                                val last = words.removeAt(words.lastIndex)
+                                words.add(last.copy(text = last.text + t.replace(WHITESPACE, " ")))
+                            }
+                        } else if (t.isNotEmpty()) {
+                            plainSegments.append(t)
                         }
                     }
                 }
             }
             val lineText = words.joinToString("") { it.text }.trim()
-                .ifEmpty { p.textContent.orEmpty().trim() }
+                .ifEmpty { plainSegments.toString().replace(WHITESPACE, " ").trim() }
             if (lineText.isEmpty()) continue
             val secondary = agent != null && agent != mainAgent && agent != "v1000"
             lines.add(LrcLine(begin, lineText, words.toList(), end, secondary, translation))
@@ -254,7 +255,6 @@ object LrcParser {
         return lines.sortedBy { it.startMs }
     }
 
-    /** TTML clock values: "23.627", "1:02.5", "01:02:03.400", optionally suffixed with "s". */
     internal fun parseTime(value: String?): Long? {
         val v = value?.trim()?.removeSuffix("s") ?: return null
         if (v.isEmpty()) return null

@@ -6,12 +6,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -43,11 +49,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.spotifylyricsproxy.core.model.LyricCandidate
+import com.example.spotifylyricsproxy.ui.common.Haptics
 import androidx.compose.ui.res.stringResource
 import com.example.spotifylyricsproxy.R
 
@@ -87,16 +95,18 @@ fun LyricsCorrectionScreen(
                 Text(stringResource(R.string.correction_candidate_title), fontWeight = FontWeight.SemiBold)
             },
             text = {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(candidates.size) { index ->
                         val c = candidates[index]
                         val isSelected = selectedIndex.value == index
                         Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selectedIndex.value = if (isSelected) -1 else index
-                                },
+                            onClick = {
+                                selectedIndex.value = if (isSelected) -1 else index
+                            },
+                            modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
@@ -134,8 +144,11 @@ fun LyricsCorrectionScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (selectedIndex.value >= 0) {
-                            viewModel.selectCandidate(selectedIndex.value)
+                        // The repository indexes the unfiltered list.
+                        val picked = candidates.getOrNull(selectedIndex.value)
+                        val index = picked?.let { allCandidates.indexOf(it) } ?: -1
+                        if (index >= 0) {
+                            viewModel.selectCandidate(index)
                         }
                     },
                     enabled = selectedIndex.value >= 0
@@ -163,6 +176,7 @@ fun LyricsCorrectionScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
@@ -337,11 +351,15 @@ fun LyricsCorrectionScreen(
 
 @Composable
 private fun OffsetChip(text: String, onClick: () -> Unit) {
+    val view = LocalView.current
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.clickable(onClick = onClick)
+        onClick = {
+            Haptics.tick(view)
+            onClick()
+        }
     ) {
         Text(
             text = text,
@@ -378,7 +396,12 @@ private fun sourceDisplayName(source: String): String = when (source) {
     else -> source
 }
 
-private const val MIN_SHOWN_SCORE = 50
+/**
+ * Below the automatic acceptance bar (50) on purpose: a version titled in its original
+ * language (a Korean title for Spotify's English one) scores in the 30s yet is the song.
+ * Only the user can tell, so offer it, labelled as uncertain.
+ */
+private const val MIN_SHOWN_SCORE = 30
 
 /** Words instead of a raw score. */
 @Composable
@@ -386,6 +409,7 @@ private fun matchLabel(score: Int): String = stringResource(
     when {
         score >= 85 -> R.string.match_very_close
         score >= 65 -> R.string.match_close
-        else -> R.string.match_possible
+        score >= 50 -> R.string.match_possible
+        else -> R.string.match_weak
     }
 )

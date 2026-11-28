@@ -47,12 +47,21 @@ object TranslationPrefs {
         val appLocale = ThemePreferences.locale.value
         return when (appLocale) {
             ThemePreferences.LOCALE_ZH -> "zh"
+            ThemePreferences.LOCALE_TW -> "zh-TW"
             ThemePreferences.LOCALE_EN -> "en"
             ThemePreferences.LOCALE_JA -> "ja"
             else -> {
-                val sysLang = Locale.getDefault().language
-                when (sysLang) {
-                    "zh" -> "zh"
+                val sysLocale = Locale.getDefault()
+                when (sysLocale.language) {
+                    "zh" -> {
+                        val country = sysLocale.country.uppercase(Locale.US)
+                        val script = sysLocale.script
+                        if (script.equals("Hant", ignoreCase = true) || country in setOf("TW", "HK", "MO")) {
+                            "zh-TW"
+                        } else {
+                            "zh"
+                        }
+                    }
                     "ja" -> "ja"
                     else -> "en"
                 }

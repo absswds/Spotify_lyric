@@ -70,35 +70,46 @@ interface SpotifyWebApi {
 }
 
 data class SpotifyPlaylistResponse(
-    val items: List<SpotifyPlaylistItem> = emptyList(),
+    @SerializedName("items") private val _items: List<SpotifyPlaylistItem>? = null,
     val total: Int = 0
-)
+) {
+    val items: List<SpotifyPlaylistItem> get() = _items.orEmpty()
+}
 
 data class SpotifyPlaylistItem(
-    val id: String = "",
-    val name: String = "",
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("name") private val _name: String? = null,
     val description: String? = null,
     val collaborative: Boolean = false,
     val owner: SpotifyPlaylistOwner? = null,
-    @SerializedName("items")
-    val tracks: SpotifyPlaylistTracksInfo = SpotifyPlaylistTracksInfo(),
-    val images: List<SpotifyImage> = emptyList()
-)
+    @SerializedName("items") private val _tracks: SpotifyPlaylistTracksInfo? = null,
+    @SerializedName("tracks") private val _legacyTracks: SpotifyPlaylistTracksInfo? = null,
+    @SerializedName("images") private val _images: List<SpotifyImage>? = null
+) {
+    val id: String get() = _id.orEmpty()
+    val name: String get() = _name.orEmpty()
+    val tracks: SpotifyPlaylistTracksInfo get() = _tracks ?: _legacyTracks ?: SpotifyPlaylistTracksInfo()
+    val images: List<SpotifyImage> get() = _images.orEmpty()
+}
 
 data class SpotifyPlaylistOwner(
-    val id: String = "",
+    @SerializedName("id") private val _id: String? = null,
     @SerializedName("display_name")
     val displayName: String? = null
-)
+) {
+    val id: String get() = _id.orEmpty()
+}
 
 data class SpotifyPlaylistTracksInfo(
     val total: Int = 0
 )
 
 data class SpotifyPlaylistTracksResponse(
-    val items: List<SpotifyPlaylistTrackItem> = emptyList(),
+    @SerializedName("items") private val _items: List<SpotifyPlaylistTrackItem>? = null,
     val total: Int = 0
-)
+) {
+    val items: List<SpotifyPlaylistTrackItem> get() = _items.orEmpty()
+}
 
 data class SpotifyPlaylistTrackItem(
     @SerializedName("item")
@@ -111,14 +122,19 @@ data class SpotifyPlaylistTrackItem(
 }
 
 data class SpotifyTrack(
-    val id: String = "",
-    val uri: String = "",
-    val name: String = "",
-    val artists: List<SpotifyArtist> = emptyList(),
+    @SerializedName("id") private val _id: String? = null,
+    @SerializedName("uri") private val _uri: String? = null,
+    @SerializedName("name") private val _name: String? = null,
+    @SerializedName("artists") private val _artists: List<SpotifyArtist>? = null,
     val album: SpotifyAlbum? = null,
     @SerializedName("duration_ms")
     val durationMs: Long = 0
-)
+) {
+    val id: String get() = _id.orEmpty()
+    val uri: String get() = _uri.orEmpty()
+    val name: String get() = _name.orEmpty()
+    val artists: List<SpotifyArtist> get() = _artists.orEmpty()
+}
 
 data class SpotifyPlayerState(
     @SerializedName("is_playing")
@@ -130,38 +146,53 @@ data class SpotifyPlayerState(
     @SerializedName("shuffle_state")
     val shuffleState: Boolean = false,
     /** "off", "track" or "context". */
-    @SerializedName("repeat_state")
-    val repeatState: String = "off"
-)
+    @SerializedName("repeat_state") private val _repeatState: String? = null
+) {
+    val repeatState: String get() = _repeatState ?: "off"
+}
 
 data class SpotifyQueue(
-    val queue: List<SpotifyTrack> = emptyList()
-)
+    @SerializedName("queue") private val _queue: List<SpotifyTrack>? = null
+) {
+    val queue: List<SpotifyTrack> get() = _queue.orEmpty()
+}
 
 data class SpotifyDevice(
-    val name: String = "",
+    @SerializedName("name") private val _name: String? = null,
     /** "Smartphone", "Tablet", "Computer", "Speaker", ... */
-    val type: String = ""
-)
+    @SerializedName("type") private val _type: String? = null
+) {
+    val name: String get() = _name.orEmpty()
+    val type: String get() = _type.orEmpty()
+}
 
 data class SpotifyArtist(
-    val name: String = ""
-)
+    @SerializedName("name") private val _name: String? = null
+) {
+    val name: String get() = _name.orEmpty()
+}
 
 data class SpotifyAlbum(
-    val name: String = "",
-    val images: List<SpotifyImage> = emptyList()
-)
+    @SerializedName("name") private val _name: String? = null,
+    @SerializedName("images") private val _images: List<SpotifyImage>? = null
+) {
+    val name: String get() = _name.orEmpty()
+    val images: List<SpotifyImage> get() = _images.orEmpty()
+}
 
 data class SpotifyImage(
-    val url: String = "",
+    @SerializedName("url") private val _url: String? = null,
     val width: Int? = null,
     val height: Int? = null
-)
+) {
+    val url: String get() = _url.orEmpty()
+}
 
 data class SpotifyUserProfile(
     @SerializedName("display_name")
     val displayName: String? = null,
-    val id: String = "",
+    @SerializedName("id") private val _id: String? = null,
     val email: String? = null
-)
+) {
+    val id: String get() = _id.orEmpty()
+}

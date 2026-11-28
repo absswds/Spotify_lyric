@@ -411,6 +411,7 @@
     <string name="match_very_close">非常接近</string>
     <string name="match_close">比較接近</string>
     <string name="match_possible">可能是這首</string>
+    <string name="match_weak">不太確定，請核對</string>
     <string name="tour_menu_quick_title">快捷開關</string>
     <string name="tour_menu_quick_desc">對齊方式、模糊效果，以及逐字高亮（歌詞有逐字時間時才出現）。</string>
     <string name="tour_menu_research_title">重新搜尋歌詞</string>

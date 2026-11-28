@@ -413,6 +413,7 @@
     <string name="match_very_close">非常接近</string>
     <string name="match_close">比较接近</string>
     <string name="match_possible">可能是这首</string>
+    <string name="match_weak">不太确定，请核对</string>
     <string name="tour_menu_quick_title">快捷开关</string>
     <string name="tour_menu_quick_desc">对齐方式、模糊效果，以及逐字高亮（歌词有逐字时间时才出现）。</string>
     <string name="tour_menu_research_title">重新搜索歌词</string>

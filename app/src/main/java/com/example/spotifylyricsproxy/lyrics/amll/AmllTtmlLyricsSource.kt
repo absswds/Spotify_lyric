@@ -4,6 +4,8 @@ import android.util.Log
 import com.example.spotifylyricsproxy.core.model.LyricCandidate
 import com.example.spotifylyricsproxy.lyrics.LyricsSource
 import com.example.spotifylyricsproxy.lyrics.lrclib.LyricsSearchRequest
+import com.example.spotifylyricsproxy.util.awaitResponse
+import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -41,11 +43,12 @@ class AmllTtmlLyricsSource : LyricsSource {
         for (template in MIRRORS) {
             val url = template.format(id)
             try {
-                client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                client.newCall(Request.Builder().url(url).build()).awaitResponse().use { response ->
                     // 404 means "not in the DB" — authoritative, no need to try other mirrors.
                     if (response.code == 404) return emptyList()
                     val body = response.body?.string()
-                    if (response.isSuccessful && body != null && body.trimStart().startsWith("<tt")) {
+                    val trimmed = body?.removePrefix("\uFEFF")?.trimStart()
+                    if (response.isSuccessful && trimmed != null && (trimmed.startsWith("<tt") || trimmed.startsWith("<?xml"))) {
                         Log.i(TAG, "Hit for $id via ${url.substringAfter("//").substringBefore('/')}")
                         return listOf(
                             LyricCandidate(
@@ -59,6 +62,8 @@ class AmllTtmlLyricsSource : LyricsSource {
                         )
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Mirror failed ($url): ${e.message}")
             }

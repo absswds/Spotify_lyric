@@ -3,27 +3,36 @@ package com.example.spotifylyricsproxy.ui.cache
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,10 +42,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.spotifylyricsproxy.R
 import com.example.spotifylyricsproxy.database.entity.LyricCacheEntity
+import com.example.spotifylyricsproxy.lyrics.LrcParser
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,6 +69,11 @@ fun CacheScreen(viewModel: CacheViewModel, onBack: () -> Unit = {}) {
     val summary by viewModel.summary.collectAsState()
 
     val filterStatus by viewModel.filterStatus.collectAsState()
+    var selectedEntry by remember { mutableStateOf<LyricCacheEntity?>(null) }
+
+    selectedEntry?.let { entry ->
+        CachedLyricsDialog(entry = entry, onDismiss = { selectedEntry = null })
+    }
 
     Scaffold(
         topBar = {
@@ -73,6 +92,7 @@ fun CacheScreen(viewModel: CacheViewModel, onBack: () -> Unit = {}) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .padding(16.dp)
         ) {
             Spacer(modifier = Modifier.height(12.dp))
@@ -83,14 +103,18 @@ fun CacheScreen(viewModel: CacheViewModel, onBack: () -> Unit = {}) {
             )
             Spacer(modifier = Modifier.height(12.dp))
             if (entries.isEmpty()) {
-                EmptyCacheState()
+                EmptyCacheState(filteredEmpty = summary.total > 0)
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(entries, key = { it.spotifyTrackId }) { entry ->
-                        CacheEntryCard(entry)
+                        val hasLyrics = !entry.syncedLyrics.isNullOrBlank() || !entry.plainLyrics.isNullOrBlank()
+                        CacheEntryCard(
+                            entry = entry,
+                            onClick = if (hasLyrics) { { selectedEntry = entry } } else null
+                        )
                     }
                 }
             }
@@ -127,32 +151,50 @@ private fun FilterRow(
 }
 
 @Composable
-private fun CacheEntryCard(entry: LyricCacheEntity) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+private fun CacheEntryCard(entry: LyricCacheEntity, onClick: (() -> Unit)? = null) {
+    if (onClick != null) {
+        Card(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            StatusIcon(entry.fetchStatus)
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = entry.title.ifBlank { stringResource(R.string.generic_unknown_track) },
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (entry.source == "manual") {
+            CacheEntryContent(entry)
+        }
+    } else {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            CacheEntryContent(entry)
+        }
+    }
+}
+
+@Composable
+private fun CacheEntryContent(entry: LyricCacheEntity) {
+    Row(
+        modifier = Modifier.padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        StatusIcon(entry.fetchStatus)
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = entry.title.ifBlank { stringResource(R.string.generic_unknown_track) },
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (entry.fetchStatus == "success" || entry.fetchStatus == "plain_only") {
+                    cacheSourceLabel(entry.source)?.let { sourceLabel ->
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.cache_source_manual),
+                            text = sourceLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
@@ -164,22 +206,106 @@ private fun CacheEntryCard(entry: LyricCacheEntity) {
                         )
                     }
                 }
-                Text(
-                    text = entry.artist.ifBlank { stringResource(R.string.generic_unknown_artist) },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
-            Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = statusLabel(entry.fetchStatus),
-                style = MaterialTheme.typography.labelMedium,
-                color = statusColor(entry.fetchStatus)
+                text = entry.artist.ifBlank { stringResource(R.string.generic_unknown_artist) },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = statusLabel(entry.fetchStatus),
+            style = MaterialTheme.typography.labelMedium,
+            color = statusColor(entry.fetchStatus)
+        )
     }
+}
+
+@Composable
+private fun CachedLyricsDialog(entry: LyricCacheEntity, onDismiss: () -> Unit) {
+    val linesText = remember(entry.spotifyTrackId, entry.syncedLyrics, entry.plainLyrics) {
+        val synced = entry.syncedLyrics
+        if (!synced.isNullOrBlank()) {
+            val parsed = LrcParser.parse(synced)
+            if (parsed.isNotEmpty()) {
+                parsed.joinToString("\n") { line ->
+                    if (line.translation.isNullOrBlank()) line.text
+                    else "${line.text}\n${line.translation}"
+                }
+            } else {
+                synced
+            }
+        } else {
+            entry.plainLyrics.orEmpty()
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(
+                    text = entry.title.ifBlank { stringResource(R.string.generic_unknown_track) },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = entry.artist.ifBlank { stringResource(R.string.generic_unknown_artist) },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    cacheSourceLabel(entry.source)?.let { label ->
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = linesText.ifBlank { stringResource(R.string.playback_lyrics_no_content) },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.generic_ok))
+            }
+        }
+    )
+}
+
+@Composable
+private fun cacheSourceLabel(source: String): String? = when (source) {
+    "" -> null
+    "manual" -> stringResource(R.string.cache_source_manual)
+    "lrclib" -> stringResource(R.string.lyric_source_lrclib)
+    "netease" -> stringResource(R.string.lyric_source_netease)
+    "qqmusic" -> stringResource(R.string.lyric_source_qqmusic)
+    "kugou" -> stringResource(R.string.lyric_source_kugou)
+    "amll" -> "🎵 AMLL"
+    else -> source
 }
 
 @Composable
@@ -201,7 +327,7 @@ private fun StatusIcon(status: String) {
 }
 
 @Composable
-private fun EmptyCacheState() {
+private fun EmptyCacheState(filteredEmpty: Boolean = false) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -230,17 +356,21 @@ private fun EmptyCacheState() {
             }
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = stringResource(R.string.cache_empty_all),
+                text = stringResource(
+                    if (filteredEmpty) R.string.correction_status_notfound else R.string.cache_empty_all
+                ),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = stringResource(R.string.cache_empty_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
+            if (!filteredEmpty) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.cache_empty_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
