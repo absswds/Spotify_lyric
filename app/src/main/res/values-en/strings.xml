@@ -107,9 +107,6 @@
     <string name="lyric_settings_dim_medium">Medium</string>
     <string name="lyric_settings_dim_high">High</string>
     <string name="lyric_settings_cover_size">Cover size</string>
-    <string name="lyric_settings_cover_small">Small</string>
-    <string name="lyric_settings_cover_medium">Medium</string>
-    <string name="lyric_settings_cover_large">Large</string>
     <string name="lyric_settings_align_center">Center</string>
     <string name="lyric_settings_align_left">Left</string>
     <string name="lyric_settings_done">Done</string>

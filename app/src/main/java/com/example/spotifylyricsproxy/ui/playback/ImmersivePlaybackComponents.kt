@@ -1098,10 +1098,12 @@ private fun DrawScope.drawCharReveal(l: TextLayoutResult, sung: Float, softEdge:
         val x = if (sung <= start) {
             left - softEdge
         } else {
+            // Both edges from the character's own box: at a wrap, offset i + 1 is the next
+            // row's first character, whose position sits at that row's start, which pulled
+            // the sweep back to the beginning of this row while its last character was sung.
             val i = sung.toInt()
-            val a = l.getHorizontalPosition(i, usePrimaryDirection = true)
-            val b = l.getHorizontalPosition((i + 1).coerceAtMost(end), usePrimaryDirection = true)
-            a + (b - a) * (sung - i)
+            val box = l.getBoundingBox(i)
+            box.left + (box.right - box.left) * (sung - i)
         }
         drawRect(
             brush = Brush.horizontalGradient(

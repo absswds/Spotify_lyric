@@ -144,4 +144,15 @@ data class LyricsSearchRequest(
     val durationMs: Long = 0,
     /** Spotify track id, for sources indexed by it (AMLL TTML DB). */
     val trackId: String = ""
-)
+) {
+    val searchTitle: String
+        get() = trackName
+            .replace(SEARCH_DOT_REGEX, " ")
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+
+    companion object {
+        private val SEARCH_DOT_REGEX = Regex("[．·・•‧。]")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+    }
+}

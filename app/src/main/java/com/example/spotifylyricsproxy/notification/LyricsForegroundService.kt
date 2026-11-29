@@ -20,6 +20,7 @@ import com.example.spotifylyricsproxy.R
 import com.example.spotifylyricsproxy.core.model.LrcLine
 import com.example.spotifylyricsproxy.database.AppDatabase
 import com.example.spotifylyricsproxy.lyrics.LyricsRepository
+import com.example.spotifylyricsproxy.lyrics.isSpotifyTrackId
 import com.example.spotifylyricsproxy.mediasession.MediaSessionController
 import com.example.spotifylyricsproxy.playback.clock.PlaybackClock
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyConnectionState
@@ -367,7 +368,7 @@ class LyricsForegroundService : Service() {
     }
 
     private fun fetchLyricsWhenTrackChanges(track: SpotifyTrackInfo) {
-        Log.i(TAG, "Track change received: id=${track.trackId.take(8)} title='${track.title}' artist='${track.artist}' album='${track.album}' dur=${track.durationMs} metered=${getMeteredState()}")
+        Log.i(TAG, "Track change received: id=${track.trackId} spotifyId=${isSpotifyTrackId(track.trackId)} title='${track.title}' artist='${track.artist}' album='${track.album}' dur=${track.durationMs} metered=${getMeteredState()}")
         if (track.trackId.isBlank() || track.trackId == lastFetchedTrackId) {
             return
         }

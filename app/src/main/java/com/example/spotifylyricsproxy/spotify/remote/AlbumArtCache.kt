@@ -52,7 +52,7 @@ class AlbumArtCache private constructor(context: Context) {
             val tmp = File(cacheDir, "${file.name}.tmp")
             runCatching {
                 tmp.outputStream().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
                 }
                 if (file.exists()) file.delete()
                 if (!tmp.renameTo(file)) tmp.delete()
@@ -128,7 +128,7 @@ class AlbumArtCache private constructor(context: Context) {
     }
 
     companion object {
-        private const val MAX_ART_PX = 640
+        private const val MAX_ART_PX = 1024
         private const val MAX_DISK_FILES = 150
 
         @Volatile private var INSTANCE: AlbumArtCache? = null

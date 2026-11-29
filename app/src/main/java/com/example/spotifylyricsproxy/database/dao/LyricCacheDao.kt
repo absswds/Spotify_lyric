@@ -13,6 +13,9 @@ interface LyricCacheDao {
     @Query("SELECT * FROM lyric_cache WHERE spotify_track_id = :trackId")
     suspend fun getByTrackId(trackId: String): LyricCacheEntity?
 
+    @Query("SELECT * FROM lyric_cache WHERE title = :title COLLATE NOCASE")
+    suspend fun getByTitle(title: String): List<LyricCacheEntity>
+
     @Query("SELECT * FROM lyric_cache WHERE spotify_track_id = :trackId")
     fun observeByTrackId(trackId: String): Flow<LyricCacheEntity?>
 

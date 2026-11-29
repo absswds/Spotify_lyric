@@ -158,10 +158,12 @@ data class SpotifyQueue(
 }
 
 data class SpotifyDevice(
+    @SerializedName("id") private val _id: String? = null,
     @SerializedName("name") private val _name: String? = null,
     /** "Smartphone", "Tablet", "Computer", "Speaker", ... */
     @SerializedName("type") private val _type: String? = null
 ) {
+    val id: String get() = _id.orEmpty()
     val name: String get() = _name.orEmpty()
     val type: String get() = _type.orEmpty()
 }

@@ -322,12 +322,17 @@ fun PlaybackScreen(
 // Layouts
 // ---------------------------------------------------------------------------
 
-/** Cover-size setting as a multiplier on each layout's default (medium) cover. */
+/**
+ * Cover size from the settings slider: 0 is 60 % of the layout's default cover, the middle
+ * is the default and 1 is [max], the largest that still leaves room. Each layout passes its
+ * own bounds, so the whole slider range visibly changes the cover everywhere.
+ */
 @Composable
-private fun coverSizeFactor(): Float = when (LyricDisplayPreferences.coverSize.value) {
-    "small" -> 0.72f
-    "large" -> 1.24f
-    else -> 1f
+private fun sliderCover(default: Dp, max: Dp): Dp {
+    val t = LyricDisplayPreferences.coverScale.value
+    val top = maxOf(max, default)
+    return if (t <= 0.5f) androidx.compose.ui.unit.lerp(default * 0.6f, default, t * 2f)
+    else androidx.compose.ui.unit.lerp(default, top, (t - 0.5f) * 2f)
 }
 
 /** Phone portrait: clear cover stage on top, header + scrubber, lyrics fill the rest. */
@@ -336,9 +341,11 @@ private fun PhonePortraitLayout(state: PlayerUiState, actions: PlayerActions) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         AmbientAlbumBackdrop(albumArt = state.albumArt, palette = state.palette, animate = state.isPlaying)
 
-        // Width share per size setting, also capped by height so short screens & floating windows keep room for lyrics.
-        val coverFraction = 0.58f * coverSizeFactor()
-        val coverSize = min(maxWidth * coverFraction, maxHeight * coverFraction * 0.5f)
+        // Also capped by height so short screens & floating windows keep room for lyrics.
+        val coverSize = sliderCover(
+            default = min(maxWidth * 0.58f, maxHeight * 0.29f),
+            max = min(maxWidth * 0.86f, maxHeight * 0.42f)
+        )
 
         PlayerChrome(
             state = state,
@@ -434,10 +441,14 @@ private fun SplitPlayerLayout(state: PlayerUiState, actions: PlayerActions, scal
             // Compact: the cover takes whatever height the title, progress and
             // transport rows (~180dp, plus the "next" line) leave, capped by the left pane's width.
             val reserved = if (state.nextUp.isNullOrBlank()) 180.dp else 200.dp
-            val baseCover = if (compact) min(maxHeight - reserved, maxWidth * 0.45f * 0.82f)
-                else min(maxHeight * 0.58f, maxWidth * 0.34f)
-            // Large can only grow into what the other rows leave.
-            val coverSize = min(baseCover * coverSizeFactor(), if (compact) maxHeight - reserved else maxHeight * 0.7f)
+            // Compact covers already fill what the other rows leave, so the default sits a
+            // little below that and the slider's top half grows into the rest.
+            val compactMax = min(maxHeight - reserved, maxWidth * 0.45f * 0.82f)
+            val coverSize = if (compact) sliderCover(default = compactMax * 0.85f, max = compactMax)
+                else sliderCover(
+                    default = min(maxHeight * 0.58f, maxWidth * 0.34f),
+                    max = min(maxHeight * 0.7f, maxWidth * 0.42f)
+                )
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
@@ -516,7 +527,10 @@ private fun TabletPortraitLayout(state: PlayerUiState, actions: PlayerActions) {
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
         ) {
-            val coverSize = maxWidth * 0.30f * coverSizeFactor()
+            val coverSize = sliderCover(
+                default = maxWidth * 0.30f,
+                max = min(maxWidth * 0.45f, maxHeight * 0.35f)
+            )
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
@@ -1285,28 +1299,19 @@ private fun LyricDisplaySettingsDialog(
                     )
                 }
 
-                val currentCover by LyricDisplayPreferences.coverSize
+                val coverScale = LyricDisplayPreferences.coverScale.value
                 Column {
                     Text(
                         text = stringResource(R.string.lyric_settings_cover_size),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val coverLabels = listOf(
-                            "small" to stringResource(R.string.lyric_settings_cover_small),
-                            "medium" to stringResource(R.string.lyric_settings_cover_medium),
-                            "large" to stringResource(R.string.lyric_settings_cover_large)
-                        )
-                        coverLabels.forEach { (value, label) ->
-                            FilterChip(
-                                selected = currentCover == value,
-                                onClick = { LyricDisplayPreferences.setCoverSize(value) },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
+                    Slider(
+                        value = coverScale,
+                        onValueChange = { LyricDisplayPreferences.setCoverScale(it, persist = false) },
+                        onValueChangeFinished = { LyricDisplayPreferences.setCoverScale(LyricDisplayPreferences.coverScale.value, persist = true) },
+                        valueRange = 0f..1f
+                    )
                 }
             }
         },

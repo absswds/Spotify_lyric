@@ -21,7 +21,8 @@ object LyricDisplayPreferences {
     private const val KEY_MOBILE_STRATEGY = "mobile_data_strategy"
     private const val KEY_CHINESE_FORM = "chinese_form"
     private const val KEY_CHINESE_MODE = "chinese_convert_mode"
-    private const val KEY_COVER_SIZE = "cover_size"
+    private const val KEY_COVER_SIZE_LEGACY = "cover_size"
+    private const val KEY_COVER_SCALE = "cover_scale"
     private const val KEY_LINE_SPACING = "line_spacing"
 
     @Volatile
@@ -46,9 +47,12 @@ object LyricDisplayPreferences {
     val mobileDataStrategy: State<String> = _mobileDataStrategy
     val chineseForm: State<String> = _chineseForm
 
-    /** Album cover size in every player layout: "small" | "medium" | "large". */
-    private val _coverSize = mutableStateOf("medium")
-    val coverSize: State<String> = _coverSize
+    /**
+     * Album cover size slider in [0f, 1f]: each layout maps 0 to its smallest cover,
+     * 0.5 to its default and 1 to the largest that still leaves room for the rest.
+     */
+    private val _coverScale = mutableFloatStateOf(0.5f)
+    val coverScale: State<Float> = _coverScale
 
     /** Extra gap between lyric lines in dp, [0f, 30f]. */
     private val _lineSpacing = mutableFloatStateOf(10f)
@@ -76,7 +80,13 @@ object LyricDisplayPreferences {
             _mobileDataStrategy.value = p.getString(KEY_MOBILE_STRATEGY, "ask") ?: "ask"
             _chineseForm.value = p.getString(KEY_CHINESE_FORM, "original") ?: "original"
             _chineseConvertMode.value = p.getString(KEY_CHINESE_MODE, "replace") ?: "replace"
-            _coverSize.value = p.getString(KEY_COVER_SIZE, "medium") ?: "medium"
+            // Older versions stored three steps; keep roughly the size people picked.
+            val legacyCover = when (p.getString(KEY_COVER_SIZE_LEGACY, null)) {
+                "small" -> 0.15f
+                "large" -> 0.85f
+                else -> 0.5f
+            }
+            _coverScale.value = p.getFloat(KEY_COVER_SCALE, legacyCover).coerceIn(0f, 1f)
             _lineSpacing.value = p.getFloat(KEY_LINE_SPACING, 10f)
             prefs = p
         }
@@ -88,10 +98,10 @@ object LyricDisplayPreferences {
         _dimLevel.value = value
     }
 
-    fun setCoverSize(value: String) {
-        if (value !in listOf("small", "medium", "large")) return
-        prefs?.edit()?.putString(KEY_COVER_SIZE, value)?.apply()
-        _coverSize.value = value
+    fun setCoverScale(value: Float, persist: Boolean = true) {
+        val clamped = value.coerceIn(0f, 1f)
+        if (persist) prefs?.edit()?.putFloat(KEY_COVER_SCALE, clamped)?.apply()
+        _coverScale.value = clamped
     }
 
     fun setLineSpacing(valueDp: Float, persist: Boolean = true) {

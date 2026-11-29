@@ -18,13 +18,17 @@ import com.spotify.sdk.android.auth.AuthorizationRequest
 import com.spotify.sdk.android.auth.AuthorizationResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val RETRY_AFTER_MS = 7 * 24 * 60 * 60 * 1000L
 
@@ -324,58 +328,63 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
 
                 Log.i("PrecacheVM", "Fetched $total tracks for $playlistName")
 
-                // 2. Process each track
-                var cached = 0
-                var failed = 0
-                var notFound = 0
-                var processed = 0
+                // 2. Process tracks (up to 3 in flight)
+                val cached = AtomicInteger(0)
+                val failed = AtomicInteger(0)
+                val notFound = AtomicInteger(0)
+                val processed = AtomicInteger(0)
+                val semaphore = Semaphore(3)
 
-                for ((trackId, title, artist, durationMs) in tracks) {
-                    if (trackId.isBlank()) continue
-
-                    // Reuse cached non-LRC lyrics directly (or any success cache when unofficial sources are off).
-                    // Tracks only cached with an automatic LRCLIB match are re-checked so the 3 other sources
-                    // can upgrade/supplement them when enabled.
-                    val existing = db.lyricCacheDao().getByTrackId(trackId)
-                    val unofficialEnabled = com.example.spotifylyricsproxy.core.AppSettings.useUnofficialSources.value &&
-                        com.example.spotifylyricsproxy.core.AppSettings.cacheUnofficial.value != false
-                    val keepExisting = existing != null &&
-                        existing.fetchStatus == "success" &&
-                        !existing.syncedLyrics.isNullOrEmpty() &&
-                        (existing.source != "lrclib" || existing.confidenceScore >= 100 || !unofficialEnabled)
-                    if (keepExisting) {
-                        cached++
-                    } else {
-                        try {
-                            // Same providers and scoring as playback (unofficial ones only
-                            // when the user allowed caching them); LRCLIB alone used to leave
-                            // most Chinese/Korean songs not_found.
-                            if (lyricsRepo.precacheTrack(trackId, title, artist, durationMs)) cached++ else notFound++
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Log.e("PrecacheVM", "Failed for $title", e)
-                            db.lyricCacheDao().upsert(
-                                failedCacheEntry(
-                                    trackId = trackId,
-                                    title = title,
-                                    artist = artist,
-                                    durationMs = durationMs
+                coroutineScope {
+                    for ((trackId, title, artist, durationMs) in tracks) {
+                        if (trackId.isBlank()) continue
+                        launch {
+                            semaphore.withPermit {
+                                try {
+                                    // Same providers and scoring as playback (unofficial ones only
+                                    // when the user allowed caching them); LRCLIB alone used to leave
+                                    // most Chinese/Korean songs not_found.
+                                    if (lyricsRepo.precacheTrack(trackId, title, artist, durationMs)) {
+                                        cached.incrementAndGet()
+                                    } else {
+                                        notFound.incrementAndGet()
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.e("PrecacheVM", "Failed for $title", e)
+                                    db.lyricCacheDao().upsert(
+                                        failedCacheEntry(
+                                            trackId = trackId,
+                                            title = title,
+                                            artist = artist,
+                                            durationMs = durationMs
+                                        )
+                                    )
+                                    failed.incrementAndGet()
+                                }
+                                val done = processed.incrementAndGet()
+                                val pct = (done * 100) / total
+                                updateProgress(
+                                    playlistId,
+                                    pct,
+                                    cached.get(),
+                                    failed.get(),
+                                    notFound.get(),
+                                    null
                                 )
-                            )
-                            failed++
+                            }
                         }
                     }
-
-                    processed++
-                    val pct = (processed * 100) / total
-                    updateProgress(playlistId, pct, cached, failed, notFound, null)
                 }
 
                 // 3. Save result
+                val finalCached = cached.get()
+                val finalFailed = failed.get()
+                val finalNotFound = notFound.get()
                 withContext(Dispatchers.Main) {
-                    saveJob(playlistId, playlistName, total, cached, failed, notFound)
-                    _toastMessage.value = getApplication<Application>().getString(R.string.precache_complete_format, cached, total)
+                    saveJob(playlistId, playlistName, total, finalCached, finalFailed, finalNotFound)
+                    _toastMessage.value = getApplication<Application>().getString(R.string.precache_complete_format, finalCached, total)
                     _progressMap.update { it - playlistId }
                 }
 

@@ -221,6 +221,13 @@ class SpotifyRemoteRepository private constructor(
                     }
                     if (webPollAllowed && !SpotifyTokenStore.needsRefresh()) {
                         pollOtherDevice()
+                    } else if (otherDevicePlaying || playingElsewhere) {
+                        // The token is renewed only from the foreground. Without polls the Web
+                        // API state goes stale, so trust the phone's own Spotify again.
+                        Log.i(TAG, "Web API unavailable, back to local playback events")
+                        otherDevicePlaying = false
+                        playingElsewhere = false
+                        refreshState()
                     }
                     delay(
                         when {
@@ -293,9 +300,11 @@ class SpotifyRemoteRepository private constructor(
         if (state != null && state.isPlaying && item != null && item.id.isNotBlank()) {
             idlePollMs = IDLE_POLL_MS
             val here = isThisDevice(state.device, item.id)
-            Log.i(TAG, "Web player: device='${state.device?.name}' type=${state.device?.type} thisDevice=$here local=$localDeviceNames")
+            Log.i(TAG, "Web player: device='${state.device?.name}' type=${state.device?.type} id=${state.device?.id} thisDevice=$here local=$localDeviceNames")
+            // Track change in flight: decide on a later poll.
+            if (here == null) return
             // Playing on this device: App Remote reports it directly.
-            if (here) {
+            if (here == true) {
                 otherDevicePlaying = false
                 if (playingElsewhere) {
                     playingElsewhere = false
@@ -347,7 +356,7 @@ class SpotifyRemoteRepository private constructor(
             idlePollMs = (idlePollMs * 2).coerceAtMost(IDLE_POLL_MAX_MS)
         } else {
             otherDevicePlaying = false
-            if (state == null || isThisDevice(state.device, state.item?.id)) {
+            if (state == null || isThisDevice(state.device, state.item?.id) != false) {
                 refreshState()
             } else {
                 _currentTrack.value = _currentTrack.value.copy(
@@ -366,13 +375,35 @@ class SpotifyRemoteRepository private constructor(
         ).map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
     }
 
-    private fun isThisDevice(device: com.example.spotifylyricsproxy.spotify.webapi.SpotifyDevice?, itemId: String?): Boolean {
+    /**
+     * This phone's Spotify Connect device id, learned the first time a poll is sure the
+     * playback is here. Spotify's device name often matches neither the system name nor the
+     * model, so without it every check falls back to comparing tracks.
+     */
+    @Volatile private var ownDeviceId: String = ""
+
+    /**
+     * Null while unsure: right after a track change the Web API and App Remote briefly report
+     * different tracks. Deciding "elsewhere" then latched [otherDevicePlaying], after which
+     * the phone's own events were ignored and the player stayed on the old track.
+     */
+    private fun isThisDevice(device: com.example.spotifylyricsproxy.spotify.webapi.SpotifyDevice?, itemId: String?): Boolean? {
         if (device == null) return false
-        if (device.name.trim().lowercase() in localDeviceNames) return true
+        if (ownDeviceId.isNotEmpty() && device.id.isNotEmpty()) return device.id == ownDeviceId
         val ownType = if (appContext.resources.configuration.smallestScreenWidthDp >= 600) "Tablet" else "Smartphone"
         val local = _currentTrack.value
-        return device.type.equals(ownType, ignoreCase = true) &&
-            !local.isPaused && !otherDevicePlaying && itemId != null && local.trackId == itemId
+        val here = when {
+            device.name.trim().lowercase() in localDeviceNames -> true
+            !device.type.equals(ownType, ignoreCase = true) -> false
+            local.isPaused || otherDevicePlaying || itemId == null -> false
+            local.trackId == itemId -> true
+            else -> null
+        }
+        if (here == true && device.id.isNotEmpty()) {
+            ownDeviceId = device.id
+            Log.i(TAG, "This device is Spotify device ${device.id} ('${device.name}')")
+        }
+        return here
     }
 
     fun authorize(activity: Activity) {
@@ -609,13 +640,22 @@ class SpotifyRemoteRepository private constructor(
         }
         systemAlbumArtJob = repositoryScope.launch {
             systemTrackSource.albumArt.collect { art ->
-                if (_connectionState.value !is SpotifyConnectionState.Connected) {
+                val tid = _currentTrack.value.trackId
+                if (!otherDevicePlaying &&
+                    !playingElsewhere &&
+                    _connectionState.value !is SpotifyConnectionState.Connected &&
+                    tid.isNotBlank() &&
+                    systemTrackSource.currentTrack.value.trackId == tid
+                ) {
                     if (art != null) {
                         _albumArt.value = art
-                    } else if (_currentTrack.value.trackId.isNotBlank()) {
-                        val tid = _currentTrack.value.trackId
+                    } else {
                         val cached = withContext(Dispatchers.IO) { albumArtCache.get(tid) }
-                        if (_currentTrack.value.trackId == tid) {
+                        if (!otherDevicePlaying &&
+                            !playingElsewhere &&
+                            _connectionState.value !is SpotifyConnectionState.Connected &&
+                            _currentTrack.value.trackId == tid
+                        ) {
                             _albumArt.value = cached
                         }
                     }
@@ -732,13 +772,17 @@ class SpotifyRemoteRepository private constructor(
             }
     }
 
+    /**
+     * ColorOS freezes a paused Spotify about 20 s later, and App Remote calls to a frozen
+     * Spotify are silently dropped, so the media card's play did nothing until our app was
+     * opened. A transport control sent to Spotify's own MediaSession thaws it (checked
+     * on-device), so play and skips go there first while it exists.
+     */
     fun play() {
         if (otherDevicePlaying) {
             webControl { api, auth -> api.resume(auth) }
-        } else if (spotifyAppRemote != null) {
+        } else if (systemTrackSource.play() == null) {
             spotifyAppRemote?.playerApi?.resume()
-        } else {
-            systemTrackSource.play()
         }
     }
 
@@ -837,20 +881,16 @@ class SpotifyRemoteRepository private constructor(
     fun skipNext() {
         if (otherDevicePlaying) {
             webControl { api, auth -> api.next(auth) }
-        } else if (spotifyAppRemote != null) {
+        } else if (systemTrackSource.skipNext() == null) {
             spotifyAppRemote?.playerApi?.skipNext()
-        } else {
-            systemTrackSource.skipNext()
         }
     }
 
     fun skipPrevious() {
         if (otherDevicePlaying) {
             webControl { api, auth -> api.previous(auth) }
-        } else if (spotifyAppRemote != null) {
+        } else if (systemTrackSource.skipPrevious() == null) {
             spotifyAppRemote?.playerApi?.skipPrevious()
-        } else {
-            systemTrackSource.skipPrevious()
         }
     }
 

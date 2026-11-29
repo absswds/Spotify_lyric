@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.support.v4.media.MediaDescriptionCompat
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -14,6 +15,7 @@ import com.example.spotifylyricsproxy.R
 import com.example.spotifylyricsproxy.core.model.LrcLine
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyRemoteRepository
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyTrackInfo
+import kotlin.math.abs
 
 /**
  * MediaSessionCompat controller that proxies to Spotify App Remote.
@@ -38,6 +40,8 @@ class MediaSessionController(
     private var lastQueueArtId: Int = 0
     private var lastPublishedState: Int = PlaybackStateCompat.STATE_NONE
     private var lastPublishedTrackId: String = ""
+    private var lastPublishedPositionMs: Long = 0L
+    private var lastPublishedAtElapsed: Long = 0L
 
     fun create(context: Context) {
         val ctx = context.applicationContext
@@ -175,11 +179,14 @@ class MediaSessionController(
     fun beginReclaim(positionMs: Long): Boolean {
         if (currentTrack.trackId.isBlank() || currentTrack.isPaused) return false
         reclaiming = true
+        val clampedPos = positionMs.coerceAtLeast(0L)
         lastPublishedState = PlaybackStateCompat.STATE_PAUSED
+        lastPublishedPositionMs = clampedPos
+        lastPublishedAtElapsed = SystemClock.elapsedRealtime()
         mediaSession?.setPlaybackState(
             PlaybackStateCompat.Builder()
                 .setActions(TRANSPORT_ACTIONS)
-                .setState(PlaybackStateCompat.STATE_PAUSED, positionMs, 0f)
+                .setState(PlaybackStateCompat.STATE_PAUSED, clampedPos, 0f)
                 .build()
         )
         return true
@@ -202,15 +209,28 @@ class MediaSessionController(
         else if (currentTrack.trackId.isNotBlank()) PlaybackStateCompat.STATE_PAUSED
         else PlaybackStateCompat.STATE_NONE
 
-        if (!force && state == lastPublishedState && currentTrack.trackId == lastPublishedTrackId) {
+        val now = SystemClock.elapsedRealtime()
+        val clampedPos = positionMs.coerceAtLeast(0L)
+        val sameStateAndTrack =
+            state == lastPublishedState && currentTrack.trackId == lastPublishedTrackId
+        val jumped = positionJumped(
+            lastPos = lastPublishedPositionMs,
+            lastAt = lastPublishedAtElapsed,
+            lastPlaying = lastPublishedState == PlaybackStateCompat.STATE_PLAYING,
+            now = now,
+            newPos = clampedPos
+        )
+        if (!force && sameStateAndTrack && !jumped) {
             return
         }
         lastPublishedState = state
         lastPublishedTrackId = currentTrack.trackId
+        lastPublishedPositionMs = clampedPos
+        lastPublishedAtElapsed = now
 
         val playbackState = PlaybackStateCompat.Builder()
             .setActions(TRANSPORT_ACTIONS)
-            .setState(state, positionMs.coerceAtLeast(0L), if (isPlaying) 1.0f else 0.0f)
+            .setState(state, clampedPos, if (isPlaying) 1.0f else 0.0f)
             .build()
         mediaSession?.setPlaybackState(playbackState)
     }
@@ -228,10 +248,24 @@ class MediaSessionController(
 
     companion object {
         private const val TAG = "LyricsMediaSession"
-        private const val SESSION_ART_MAX_PX = 320
+        private const val SESSION_ART_MAX_PX = 720
 
         /** How long the reclaim's PAUSED step lasts; see [beginReclaim]. */
         const val RECLAIM_GAP_MS = 500L
+
+        internal const val SEEK_REPUBLISH_THRESHOLD_MS = 1500L
+
+        internal fun positionJumped(
+            lastPos: Long,
+            lastAt: Long,
+            lastPlaying: Boolean,
+            now: Long,
+            newPos: Long
+        ): Boolean {
+            val elapsed = if (lastPlaying) (now - lastAt).coerceAtLeast(0L) else 0L
+            val expected = lastPos + elapsed
+            return abs(newPos - expected) > SEEK_REPUBLISH_THRESHOLD_MS
+        }
     }
 }
 

@@ -8,6 +8,9 @@ import android.os.Build
  */
 object ChineseConverter {
 
+    @Volatile
+    internal var jvmOverride: ((text: String, toTraditional: Boolean) -> String)? = null
+
     private val lock = Any()
 
     private val toTraditional: android.icu.text.Transliterator? by lazy {
@@ -23,7 +26,9 @@ object ChineseConverter {
     }
 
     fun toTraditional(text: String): String {
-        if (text.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return text
+        if (text.isEmpty()) return text
+        jvmOverride?.let { return it(text, true) }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return text
         return synchronized(lock) {
             try {
                 toTraditional?.transliterate(text) ?: text
@@ -34,7 +39,9 @@ object ChineseConverter {
     }
 
     fun toSimplified(text: String): String {
-        if (text.isEmpty() || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return text
+        if (text.isEmpty()) return text
+        jvmOverride?.let { return it(text, false) }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return text
         return synchronized(lock) {
             try {
                 toSimplified?.transliterate(text) ?: text

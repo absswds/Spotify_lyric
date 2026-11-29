@@ -37,7 +37,7 @@ class KugouLyricsSource : LyricsSource {
     companion object {
         const val NAME = "kugou"
         private const val TAG = "Kugou"
-        private const val SEARCH_URL = "http://mobilecdn.kugou.com/api/v3/search/song"
+        private const val SEARCH_URL = "https://songsearch.kugou.com/song_search_v2"
         private const val CANDIDATES_URL = "https://lyrics.kugou.com/search"
         private const val DOWNLOAD_URL = "https://lyrics.kugou.com/download"
         private const val MAX_SONGS = 6
@@ -49,8 +49,8 @@ class KugouLyricsSource : LyricsSource {
     }
 
     override suspend fun search(request: LyricsSearchRequest): List<LyricCandidate> {
-        val bare = request.trackName.replace(FEAT, "").trim()
-        val keywords = listOf(bare, request.trackName).filter { it.isNotBlank() }.distinct()
+        val bare = request.searchTitle.replace(FEAT, "").trim()
+        val keywords = listOf(bare, request.searchTitle).filter { it.isNotBlank() }.distinct()
             .map { "$it ${request.artistName}".trim() }
         val songs = coroutineScope {
             keywords.map { kw -> async(Dispatchers.IO) { searchSongsRetrying(kw) } }.awaitAll()

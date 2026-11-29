@@ -35,7 +35,7 @@ class QQMusicLyricsSource : LyricsSource {
             android.util.Log.i("QQMusic", "Searching: ${request.trackName} ${request.artistName}")
 
             try {
-                val keyword = "${request.trackName} ${request.artistName}"
+                val keyword = "${request.searchTitle} ${request.artistName}"
                 val encoded = URLEncoder.encode(keyword, "UTF-8")
                 val searchUrl = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=$encoded&format=json&p=1&n=3&cr=1&aggr=1"
                 val searchBody = client.newCall(

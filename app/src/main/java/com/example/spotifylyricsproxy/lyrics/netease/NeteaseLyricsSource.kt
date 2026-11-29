@@ -46,7 +46,7 @@ class NeteaseLyricsSource : LyricsSource {
 
     override suspend fun search(request: LyricsSearchRequest): List<LyricCandidate> {
         val songs = try {
-            searchSongs("${request.trackName} ${request.artistName}")
+            searchSongs("${request.searchTitle} ${request.artistName}")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -80,7 +80,12 @@ class NeteaseLyricsSource : LyricsSource {
                         plainLyrics = null,
                         translation = lrcText?.translation,
                         source = name,
-                        score = 0
+                        score = 0,
+                        artistAliases = song.resolvedArtists
+                            .flatMap { it.alias.orEmpty() + it.alia.orEmpty() + it.tns.orEmpty() }
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() }
+                            .distinct()
                     )
                 }
             }.awaitAll().filter { !it.syncedLyrics.isNullOrBlank() }

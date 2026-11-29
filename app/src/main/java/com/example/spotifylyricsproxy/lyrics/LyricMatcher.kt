@@ -8,7 +8,7 @@ object LyricMatcher {
     private const val AUTO_ACCEPT_THRESHOLD = 75
     private const val MANUAL_REVIEW_THRESHOLD = 60
 
-    private fun normalizeCN(s: String): String = ChineseConverter.toTraditional(s)
+    internal fun normalizeCN(s: String): String = ChineseConverter.toTraditional(s)
 
     fun score(
         candidate: LyricCandidate,
@@ -22,8 +22,12 @@ object LyricMatcher {
         // Title match (max 30)
         val cleanedExpected = cleanTitle(normalizeCN(expectedTitle))
         val cleanedCandidate = cleanTitle(normalizeCN(candidate.trackName))
+        val looseExpected = looseTitle(cleanedExpected)
+        val looseCandidate = looseTitle(cleanedCandidate)
 
-        if (cleanedExpected.isNotEmpty() && cleanedExpected.equals(cleanedCandidate, ignoreCase = true)) {
+        if ((cleanedExpected.isNotEmpty() && cleanedExpected.equals(cleanedCandidate, ignoreCase = true)) ||
+            (looseExpected.isNotEmpty() && looseExpected == looseCandidate)
+        ) {
             score += 30
         } else if (cleanedExpected.isNotEmpty() && cleanedCandidate.isNotEmpty() &&
             (cleanedCandidate.contains(cleanedExpected, ignoreCase = true) ||
@@ -35,20 +39,27 @@ object LyricMatcher {
         // Artist match (max 30, penalize only when both sides have usable artists)
         val expectedArtists = splitArtists(expectedArtist).map { normalizeCN(it) }.filter { it.isNotEmpty() }
         val candidateArtists = splitArtists(candidate.artistName).map { normalizeCN(it) }.filter { it.isNotEmpty() }
+        val candidateAliases = candidate.artistAliases.map { normalizeCN(it.trim()) }.filter { it.isNotEmpty() }
+        val candidateMatchNames = candidateArtists + candidateAliases
         when {
             expectedArtists.isEmpty() || candidateArtists.isEmpty() -> {
                 // Missing artist metadata should not punish a good title/duration match.
             }
             expectedArtists.any { expected ->
-                candidateArtists.any { candidate ->
-                    candidate.contains(expected, ignoreCase = true) || expected.contains(candidate, ignoreCase = true)
+                candidateMatchNames.any { candidateName ->
+                    candidateName.contains(expected, ignoreCase = true) || expected.contains(candidateName, ignoreCase = true)
                 }
             } -> score += 30
             expectedArtists.any { expected ->
-                candidateArtists.any { candidate ->
-                    expected.take(2).let { it.length >= 2 && candidate.contains(it, ignoreCase = true) }
+                candidateArtists.any { candidateName ->
+                    expected.take(2).let { it.length >= 2 && candidateName.contains(it, ignoreCase = true) }
                 }
             } -> score += 10
+            isCrossScript(expectedArtist, candidate.artistName) &&
+                expectedDurationMs > 0 && candidate.durationMs > 0 &&
+                kotlin.math.abs(expectedDurationMs - candidate.durationMs) <= 3_000L -> {
+                // Cross-script artist (e.g., romanized vs CJK) with matching duration: neutral.
+            }
             else -> score -= 18
         }
 
@@ -58,6 +69,7 @@ object LyricMatcher {
             when {
                 diff < 2_000 -> score += 15
                 diff < 5_000 -> score += 6
+                diff > 10_000 -> score -= 25
             }
         }
 
@@ -98,14 +110,53 @@ object LyricMatcher {
             .map { it.trimEnd('-', '—', '–', '.', '。', '、', ' ') }
             .filter { it.isNotEmpty() }
 
-    private fun cleanTitle(title: String): String {
+    internal fun cleanTitle(title: String): String {
         return title
-            .replace(Regex("""[-–—]\s*(Remastered|Live|Acoustic|Explicit|Radio Edit|Instrumental|Deluxe Edition|Bonus Track|feat\..*|ft\..*|\(.*?\))""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\((Remastered|Live|Acoustic|Explicit|Radio Edit|Instrumental)\)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""[-–—]\s*(Remastered|Live|Acoustic|Explicit|Radio Edit|Instrumental|Deluxe Edition|Bonus Track|feat\..*|ft\..*|\(.*?\)|(?:(?!\s[-–—]\s).)*\bRemix\s*$)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\((Remastered|Live|Acoustic|Explicit|Radio Edit|Instrumental|feat\.[^)]*|ft\.[^)]*|[^)]*Remix\s*)\)""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s{2,}"""), " ")
             .trim()
             .lowercase()
     }
+
+    private fun looseTitle(cleaned: String): String =
+        cleaned.lowercase().filter { Character.isLetterOrDigit(it) }
+
+    private fun hasEastAsianScript(s: String): Boolean {
+        var i = 0
+        while (i < s.length) {
+            val cp = Character.codePointAt(s, i)
+            val script = Character.UnicodeScript.of(cp)
+            if (script == Character.UnicodeScript.HAN ||
+                script == Character.UnicodeScript.HIRAGANA ||
+                script == Character.UnicodeScript.KATAKANA ||
+                script == Character.UnicodeScript.HANGUL
+            ) {
+                return true
+            }
+            i += Character.charCount(cp)
+        }
+        return false
+    }
+
+    private fun isLatinOnly(s: String): Boolean {
+        var hasLatin = false
+        var i = 0
+        while (i < s.length) {
+            val cp = Character.codePointAt(s, i)
+            if (Character.isLetter(cp)) {
+                if (Character.UnicodeScript.of(cp) != Character.UnicodeScript.LATIN) {
+                    return false
+                }
+                hasLatin = true
+            }
+            i += Character.charCount(cp)
+        }
+        return hasLatin
+    }
+
+    private fun isCrossScript(a: String, b: String): Boolean =
+        (isLatinOnly(a) && hasEastAsianScript(b)) || (isLatinOnly(b) && hasEastAsianScript(a))
 
     /**
      * Returns true if the title looks like a cover/remix/fan version rather than the original.

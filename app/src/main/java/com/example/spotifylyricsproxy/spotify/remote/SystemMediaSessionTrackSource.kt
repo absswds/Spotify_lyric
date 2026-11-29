@@ -142,14 +142,13 @@ class SystemMediaSessionTrackSource(context: Context) {
 
     private fun publish(metadata: MediaMetadata?, state: PlaybackState?) {
         if (metadata == null) return
-        val mediaId = metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) ?: ""
-        val uri = metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_URI)
-            ?.takeIf { it.isNotBlank() }
-            ?: mediaId
+        val rawMediaId = metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) ?: ""
+        val rawMediaUri = metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_URI) ?: ""
+        val uri = rawMediaUri.takeIf { it.isNotBlank() } ?: rawMediaId
         // Spotify's mediaId is the spotify:track:<id> URI; App Remote's
         // trackId is the bare <id>. Extract the id so lyric cache keys match.
         val trackId = uri.substringAfterLast(":", uri)
-            .ifBlank { mediaId.substringAfterLast(":", mediaId) }
+            .ifBlank { rawMediaId.substringAfterLast(":", rawMediaId) }
 
         val rawPos = (state?.position ?: 0L).coerceAtLeast(0L)
         val livePos = if (state?.state == PlaybackState.STATE_PLAYING && state.lastPositionUpdateTime > 0L) {
@@ -170,17 +169,20 @@ class SystemMediaSessionTrackSource(context: Context) {
             isPaused = state?.state != PlaybackState.STATE_PLAYING,
             imageUri = metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI) ?: ""
         )
-        // Album art: prefer the embedded bitmap (works offline); clear old art on track change
-        // if none is embedded so the previous song's cover isn't retained.
         val art = metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        if (trackId != lastTrackId) {
+            Log.i(TAG, "Derived trackId='$trackId' from mediaId='$rawMediaId' mediaUri='$rawMediaUri'")
+        }
+        Log.i(TAG, "System session track: ${track.title} - ${track.artist} id=${track.trackId.take(8)} paused=${track.isPaused} art=${art != null}")
+        _currentTrack.value = track
+        // Album art: prefer the embedded bitmap (works offline); clear old art on track change
+        // if none is embedded so the previous song's cover isn't retained.
         if (art != null) {
             _albumArt.value = art
         } else if (trackId != lastTrackId) {
             _albumArt.value = null
         }
         lastTrackId = trackId
-        Log.i(TAG, "System session track: ${track.title} - ${track.artist} id=${track.trackId.take(8)} paused=${track.isPaused} art=${art != null}")
-        _currentTrack.value = track
     }
 }
