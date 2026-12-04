@@ -43,7 +43,7 @@ Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Flui
 - Word-by-word sweep with lift when real word timing exists (TTML / YRC / QRC / KRC); whole-line highlight otherwise.
 - Distance blur and dimming, spring scrolling.
 - Intro countdown dots and mid-song interlude dots (gaps of 6 s or more).
-- Duet lines on opposite sides; translations under each line.
+- Duet lines on opposite sides, with overlapping lines highlighted together and background vocals in smaller type (when the lyrics mark them); translations under each line.
 - Rolling, blurred time digits; marquee for long titles and albums.
 - Layouts: phone portrait, landscape (Lyricify-like left block with cover, title, translate and menu buttons, progress, transport), tablet portrait, and split screen.
 - Adjustable cover size (a slider, in every layout) and lyric line spacing.
@@ -54,7 +54,7 @@ Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Flui
 |--------|-------|
 | AMLL TTML DB | Exact match by Spotify track id; word timing, duets |
 | NetEase Cloud Music | YRC word timing + translation |
-| QQ Music | QRC word timing, LRC fallback |
+| QQ Music | QRC word timing, LRC fallback + translation |
 | Kugou | KRC word timing |
 | LRCLIB | Default source |
 
@@ -72,7 +72,7 @@ Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Flui
 
 - LRCLIB, AMLL and manual lyrics are cached for offline use.
 - Lyrics from unofficial sources (NetEase, QQ Music, Kugou) are on by default, with a dedicated onboarding page explaining their use and responsibility; turn them off in onboarding or Settings to use LRCLIB and AMLL only. They stay in memory by default and are cached on the device only after you agree in the onboarding guide (changeable in Settings). The cache is for your own viewing; do not share or export it.
-- Playlist pre-caching searches the same sources as playback. It includes NetEase, QQ Music and Kugou only when you allowed caching them; otherwise it uses LRCLIB and AMLL.
+- Playlist pre-caching searches the same sources as playback. It includes NetEase, QQ Music and Kugou only when you allowed caching them; otherwise it uses LRCLIB and AMLL. It searches in stages according to your word/line preference, three tracks at a time, and skips tracks already cached in that format.
 - Offline mode: when App Remote can't connect, the app reads Spotify's own MediaSession through [notification access](#permissions).
 
 ### Playback on another device (Spotify Connect)
@@ -86,7 +86,7 @@ Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Flui
 
 ### Translation and Chinese script
 
-- Translations shipped with the lyrics (NetEase, QQ Music, TTML) are shown per line. Other lines are sent from your device to Google Translate's web endpoint when online, with on-device ML Kit as the fallback; this happens only while translation is on.
+- Translations shipped with the lyrics (NetEase, QQ Music, TTML) are shown per line. Other lines are sent from your device to Google Translate's web endpoint when online, with on-device ML Kit as the fallback; this happens only while translation is on. If the chosen lyrics have no translation, one from another well-matched source is used when its timing lines up. ML Kit downloads a language pack on first use, which may happen over mobile data.
 - In Chinese UI locales you choose (in onboarding and Settings) whether Traditional/Simplified conversion replaces the lyrics in place or appears below them.
 
 ### Battery
@@ -97,7 +97,8 @@ Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Flui
 ### Other
 
 - Onboarding guide.
-- 4 UI languages (Simplified Chinese, Traditional Chinese, English, Japanese) and themes.
+- 4 UI languages (Simplified Chinese, Traditional Chinese, English, Japanese).
+- Material 3 interface with light, dark and follow-system themes, plus optional dynamic colour on Android 12+.
 
 ### Known limits
 
@@ -281,6 +282,7 @@ This project uses or draws on the following projects. Thanks to their authors.
 | [LRCLIB](https://lrclib.net) | Default line-synced lyric source | Free public API |
 | Apple Music, Lyricify | Visual and motion design reference for the player (countdown dots, blur, rolling time); no code used | — |
 | [Spotify Android SDK](https://developer.spotify.com/documentation/android) / [Web API](https://developer.spotify.com/documentation/web-api) | Playback state, playback control, playlists | Spotify Developer Terms |
+| [Google Translate](https://translate.google.com) web endpoint | Online lyric translation, requested directly from your device (undocumented endpoint) | Google Terms of Service |
 | [Google ML Kit](https://developers.google.com/ml-kit) | On-device language identification and translation | ML Kit terms |
 | AndroidX / Jetpack Compose, Room, WorkManager, OkHttp, Retrofit, Gson, Coil | UI, database, networking | Their own open-source licenses (mostly Apache-2.0) |
 
@@ -315,7 +317,7 @@ Anyone distributing builds (public APK, store listing, paid offering, server fea
 
 - The app plays no music; all playback is handled by the Spotify app. While following another device it plays an inaudible stream only to stay unfrozen.
 - It does not modify the Spotify APK or call private Spotify APIs.
-- It does not collect or upload listening history; caches stay on your own device.
+- It does not collect or upload listening history; caches stay on your own device. Lyric searches send the track details to the lyric sources, and while translation is on, lyric lines are sent to Google Translate.
 - Users must follow the Spotify Developer Terms and each lyric source's terms.
 
 ---
