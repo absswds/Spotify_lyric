@@ -37,7 +37,10 @@ data class NeteaseSong(
 
 data class NeteaseArtist(
     val id: Long = 0,
-    val name: String = ""
+    val name: String = "",
+    val alias: List<String>? = null,
+    val alia: List<String>? = null,
+    val tns: List<String>? = null
 )
 
 data class NeteaseAlbum(

@@ -21,9 +21,11 @@ object LyricDisplayPreferences {
     private const val KEY_MOBILE_STRATEGY = "mobile_data_strategy"
     private const val KEY_CHINESE_FORM = "chinese_form"
     private const val KEY_CHINESE_MODE = "chinese_convert_mode"
-    private const val KEY_COVER_SIZE = "cover_size"
+    private const val KEY_COVER_SIZE_LEGACY = "cover_size"
+    private const val KEY_COVER_SCALE = "cover_scale"
     private const val KEY_LINE_SPACING = "line_spacing"
 
+    @Volatile
     private var prefs: SharedPreferences? = null
 
     private val _dimLevel = mutableStateOf("medium")
@@ -45,9 +47,12 @@ object LyricDisplayPreferences {
     val mobileDataStrategy: State<String> = _mobileDataStrategy
     val chineseForm: State<String> = _chineseForm
 
-    /** Album cover size in every player layout: "small" | "medium" | "large". */
-    private val _coverSize = mutableStateOf("medium")
-    val coverSize: State<String> = _coverSize
+    /**
+     * Album cover size slider in [0f, 1f]: each layout maps 0 to its smallest cover,
+     * 0.5 to its default and 1 to the largest that still leaves room for the rest.
+     */
+    private val _coverScale = mutableFloatStateOf(0.5f)
+    val coverScale: State<Float> = _coverScale
 
     /** Extra gap between lyric lines in dp, [0f, 30f]. */
     private val _lineSpacing = mutableFloatStateOf(10f)
@@ -64,17 +69,27 @@ object LyricDisplayPreferences {
 
     fun init(context: Context) {
         if (prefs != null) return
-        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        _dimLevel.value = prefs?.getString(KEY_DIM, "medium") ?: "medium"
-        _alignment.value = prefs?.getString(KEY_ALIGN, "center") ?: "center"
-        _blurEnabled.value = prefs?.getBoolean(KEY_BLUR, true) ?: true
-        _wordByWord.value = prefs?.getBoolean(KEY_WORD_BY_WORD, true) ?: true
-        _fontSizeCurrent.value = prefs?.getFloat(KEY_FONT_SIZE_CURRENT, 20f) ?: 20f
-        _mobileDataStrategy.value = prefs?.getString(KEY_MOBILE_STRATEGY, "ask") ?: "ask"
-        _chineseForm.value = prefs?.getString(KEY_CHINESE_FORM, "original") ?: "original"
-        _chineseConvertMode.value = prefs?.getString(KEY_CHINESE_MODE, "replace") ?: "replace"
-        _coverSize.value = prefs?.getString(KEY_COVER_SIZE, "medium") ?: "medium"
-        _lineSpacing.value = prefs?.getFloat(KEY_LINE_SPACING, 10f) ?: 10f
+        synchronized(this) {
+            if (prefs != null) return
+            val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            _dimLevel.value = p.getString(KEY_DIM, "medium") ?: "medium"
+            _alignment.value = p.getString(KEY_ALIGN, "center") ?: "center"
+            _blurEnabled.value = p.getBoolean(KEY_BLUR, true)
+            _wordByWord.value = p.getBoolean(KEY_WORD_BY_WORD, true)
+            _fontSizeCurrent.value = p.getFloat(KEY_FONT_SIZE_CURRENT, 20f)
+            _mobileDataStrategy.value = p.getString(KEY_MOBILE_STRATEGY, "ask") ?: "ask"
+            _chineseForm.value = p.getString(KEY_CHINESE_FORM, "original") ?: "original"
+            _chineseConvertMode.value = p.getString(KEY_CHINESE_MODE, "replace") ?: "replace"
+            // Older versions stored three steps; keep roughly the size people picked.
+            val legacyCover = when (p.getString(KEY_COVER_SIZE_LEGACY, null)) {
+                "small" -> 0.15f
+                "large" -> 0.85f
+                else -> 0.5f
+            }
+            _coverScale.value = p.getFloat(KEY_COVER_SCALE, legacyCover).coerceIn(0f, 1f)
+            _lineSpacing.value = p.getFloat(KEY_LINE_SPACING, 10f)
+            prefs = p
+        }
     }
 
     fun setDimLevel(value: String) {
@@ -83,15 +98,15 @@ object LyricDisplayPreferences {
         _dimLevel.value = value
     }
 
-    fun setCoverSize(value: String) {
-        if (value !in listOf("small", "medium", "large")) return
-        prefs?.edit()?.putString(KEY_COVER_SIZE, value)?.apply()
-        _coverSize.value = value
+    fun setCoverScale(value: Float, persist: Boolean = true) {
+        val clamped = value.coerceIn(0f, 1f)
+        if (persist) prefs?.edit()?.putFloat(KEY_COVER_SCALE, clamped)?.apply()
+        _coverScale.value = clamped
     }
 
-    fun setLineSpacing(valueDp: Float) {
+    fun setLineSpacing(valueDp: Float, persist: Boolean = true) {
         val clamped = valueDp.coerceIn(0f, 30f)
-        prefs?.edit()?.putFloat(KEY_LINE_SPACING, clamped)?.apply()
+        if (persist) prefs?.edit()?.putFloat(KEY_LINE_SPACING, clamped)?.apply()
         _lineSpacing.value = clamped
     }
 
@@ -112,9 +127,9 @@ object LyricDisplayPreferences {
     }
 
     /** Set current-line font size in sp, clamped to [12f, 36f]. */
-    fun setFontSizeCurrent(valueSp: Float) {
+    fun setFontSizeCurrent(valueSp: Float, persist: Boolean = true) {
         val clamped = valueSp.coerceIn(12f, 36f)
-        prefs?.edit()?.putFloat(KEY_FONT_SIZE_CURRENT, clamped)?.apply()
+        if (persist) prefs?.edit()?.putFloat(KEY_FONT_SIZE_CURRENT, clamped)?.apply()
         _fontSizeCurrent.value = clamped
     }
 

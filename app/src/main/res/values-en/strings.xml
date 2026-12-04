@@ -107,9 +107,6 @@
     <string name="lyric_settings_dim_medium">Medium</string>
     <string name="lyric_settings_dim_high">High</string>
     <string name="lyric_settings_cover_size">Cover size</string>
-    <string name="lyric_settings_cover_small">Small</string>
-    <string name="lyric_settings_cover_medium">Medium</string>
-    <string name="lyric_settings_cover_large">Large</string>
     <string name="lyric_settings_align_center">Center</string>
     <string name="lyric_settings_align_left">Left</string>
     <string name="lyric_settings_done">Done</string>
@@ -123,15 +120,17 @@
     <!-- Settings Screen -->
     <string name="settings_title">Settings</string>
     <string name="settings_group_theme">Theme</string>
-    <string name="settings_theme_desc">Choose the app theme mode for all pages.</string>
+    <string name="settings_theme_desc">Choose light, dark, or system theme</string>
     <string name="settings_theme_system">System</string>
     <string name="settings_theme_system_desc">Follow system setting</string>
     <string name="settings_theme_light">Light</string>
     <string name="settings_theme_light_desc">Always use light mode</string>
     <string name="settings_theme_dark">Dark</string>
     <string name="settings_theme_dark_desc">Always use dark mode</string>
+    <string name="settings_dynamic_color">Dynamic color</string>
+    <string name="settings_dynamic_color_desc">Match colors from your wallpaper (Material You)</string>
     <string name="settings_group_language">Language</string>
-    <string name="settings_language_desc">Select the app display language</string>
+    <string name="settings_language_desc">Choose app display language</string>
     <string name="settings_language_system">System</string>
     <string name="settings_language_zh">Chinese</string>
     <string name="settings_language_tw">Chinese (Traditional)</string>
@@ -142,7 +141,7 @@
     <string name="settings_global_offset">Global lyrics offset</string>
     <string name="settings_group_permission">Permissions</string>
     <string name="settings_notification_permission">Notification permission</string>
-    <string name="settings_notification_granted">Granted</string>
+    <string name="settings_notification_granted">Notification lyrics and media controls enabled</string>
     <string name="settings_notification_denied">Not granted, tap to request</string>
     <string name="settings_notification_legacy">No extra permission needed on Android 12 and below</string>
     <string name="settings_group_storage">Cache storage</string>
@@ -169,6 +168,7 @@
     <string name="cache_filter_synced">Synced</string>
     <string name="cache_filter_plain">Plain</string>
     <string name="cache_filter_not_found">Not found</string>
+    <string name="cache_filter_source_all">All sources</string>
     <string name="cache_search_placeholder">Search cached tracks</string>
     <string name="cache_empty_all">No cached tracks</string>
     <string name="cache_empty_synced">No synced lyrics cached</string>
@@ -230,6 +230,8 @@
     <string name="correction_no_offset">No offset</string>
     <string name="correction_advance_label">Advance (when lyrics arrive too late)</string>
     <string name="correction_delay_label">Delay (when lyrics arrive too early)</string>
+    <string name="correction_advance_short">← Earlier</string>
+    <string name="correction_delay_short">Later →</string>
     <string name="correction_actions_title">Actions</string>
     <string name="correction_research">Re-search lyrics</string>
     <string name="correction_mark_wrong">Mark as wrong song</string>
@@ -309,11 +311,11 @@
     <string name="mobile_data_restricted">Not allowed to search on mobile data. Tap Allow to search.</string>
     <string name="mobile_data_restricted_short">Mobile data restricted</string>
     <!-- Lyric source labels -->
-    <string name="lyric_source_cache">💾 Cache</string>
-    <string name="lyric_source_lrclib">🌐 LRCLIB</string>
-    <string name="lyric_source_netease">🎵 Netease</string>
-    <string name="lyric_source_qqmusic">🎵 QQ Music</string>
-    <string name="lyric_source_manual">📝 Manual</string>
+    <string name="lyric_source_cache">Cache</string>
+    <string name="lyric_source_lrclib">LRCLIB</string>
+    <string name="lyric_source_netease">NetEase</string>
+    <string name="lyric_source_qqmusic">QQ Music</string>
+    <string name="lyric_source_manual">Manual</string>
     <!-- Mobile data settings -->
     <string name="mobile_data_search_section">Mobile data search</string>
     <!-- Other -->
@@ -339,12 +341,12 @@
     <string name="menu_group_lyrics">Lyrics</string>
     <string name="menu_group_library">Library</string>
     <string name="menu_research_desc">Switch source · pick a candidate</string>
-    <string name="menu_offset_title">Timing for this song</string>
-    <string name="menu_offset_desc">Lyrics early? Tap +. Late? Tap −</string>
-    <string name="menu_display_desc">Size · weight · script · translation language</string>
-    <string name="menu_playlists_desc">Play from your Spotify playlists</string>
-    <string name="menu_precache_desc">Download a whole playlist\'s lyrics in advance</string>
-    <string name="menu_cache_desc">Browse saved lyrics</string>
+    <string name="menu_offset_title">Lyric offset</string>
+    <string name="menu_offset_desc">Early + / Late −</string>
+    <string name="menu_display_desc">Size · spacing · dim · cover</string>
+    <string name="menu_playlists_desc">Browse and play Spotify playlists</string>
+    <string name="menu_precache_desc">Batch-cache playlist lyrics offline</string>
+    <string name="menu_cache_desc">View saved lyrics and status</string>
     <string name="menu_settings_desc">Theme · language · network · notifications</string>
     <string name="translation_off">Translation off</string>
     <string name="translation_same_language">Lyrics are already in this language</string>
@@ -382,7 +384,7 @@
     <string name="cache_consent_allow">Allow caching</string>
     <string name="cache_consent_deny">Show only</string>
     <string name="settings_cache_unofficial">Cache unofficial lyric sources</string>
-    <string name="settings_cache_unofficial_desc">Save NetEase, QQ Music and Kugou lyrics on this device for offline use; personal use only</string>
+    <string name="settings_cache_unofficial_desc">Save unofficial lyrics locally for offline viewing (personal use only)</string>
     <string-array name="onboarding_demo_lines">
         <item>♪ Lyrics that follow the song</item>
         <item>On the lock screen, notification and media card</item>
@@ -408,6 +410,7 @@
     <string name="match_very_close">Very close</string>
     <string name="match_close">Close</string>
     <string name="match_possible">Possible match</string>
+    <string name="match_weak">Uncertain, please check</string>
     <string name="tour_menu_quick_title">Quick toggles</string>
     <string name="tour_menu_quick_desc">Alignment, blur, and word-by-word highlighting (only when the lyrics have word timing).</string>
     <string name="tour_menu_research_title">Search lyrics again</string>
@@ -422,25 +425,26 @@
     <string name="tour_menu_settings_desc">Theme, language, network, Chinese script, cache and permissions; you can replay this tour there too.</string>
     <string name="onboarding_perm_spotify">Sign in to Spotify</string>
     <string name="onboarding_perm_spotify_desc">Lets the app read your playlists and playback state, so lyrics stay in sync when you play on another device such as a computer or tablet. Read-only; nothing in your account changes.The authorization expires about every hour and is renewed when you open the app, so a Spotify loading screen may flash briefly. That is normal. If you installed the author\'s prebuilt APK: Spotify lets the author\'s app authorize at most 5 accounts. If authorization fails, playlists and other-device sync are unavailable; lyrics and everything else still work. Build it yourself (see the README) to get every feature. If you need help, you can also reach the author by the email on their GitHub profile.</string>
+    <string name="settings_spotify_auth_desc">Read-only access to playlists and playback on other devices</string>
     <string name="playback_next_up">Next: %1$s</string>
-    <string name="lyric_source_kugou">🎵 Kugou</string>
+    <string name="lyric_source_kugou">Kugou</string>
     <string name="unofficial_consent_title">About lyric sources</string>
     <string name="unofficial_consent_message">Besides the public sources LRCLIB and AMLL, this app also looks up lyrics on NetEase Cloud Music, QQ Music and Kugou (most word-by-word lyrics come from them). They have no public lyrics API; the app requests them directly from your phone, as many open-source lyric tools do.\n\nBy continuing you confirm you only use this for normal personal listening and won\'t share, export, publish or commercially use the lyrics. Lyrics belong to their rights holders. Any issue arising from using these sources is the user\'s own responsibility, not the developer\'s.\n\nIf you\'d rather not use them, turn them off below. You can change this in Settings later.</string>
     <string name="unofficial_consent_allow">Use NetEase / QQ Music / Kugou</string>
     <string name="settings_use_unofficial">Use unofficial lyric sources</string>
-    <string name="settings_use_unofficial_desc">NetEase, QQ Music, Kugou; personal use only, at your own risk. Off means LRCLIB and AMLL only</string>
+    <string name="settings_use_unofficial_desc">Enable NetEase, QQ &amp; Kugou (personal use only); off uses LRCLIB &amp; AMLL</string>
     <string name="copyright_gate_title">Copyright notice</string>
     <string name="copyright_gate_message">Lyrics belong to their rights holders. Lyrics here are for your personal viewing on this device only: no sharing, exporting, publishing or commercial use. Continuing means you understand and agree.</string>
     <string name="copyright_gate_ok">Understood, continue</string>
     <string name="copyright_gate_back">Go back</string>
     <string name="settings_follow_other_devices">Follow and control other devices</string>
-    <string name="settings_follow_other_devices_desc">On: when another Spotify device (computer, tablet…) is playing, lyrics and controls follow it. Off: follow this phone only</string>
+    <string name="settings_follow_other_devices_desc">Sync lyrics and controls when playing on other devices</string>
     <string name="lyric_mode_title">Word by word, or line by line?</string>
     <string name="lyric_mode_desc">Word-by-word lyrics light up word by word, but their timing comes from each platform and sometimes drifts. Line-timed lyrics are usually more accurate. The search prefers the kind you pick.</string>
     <string name="lyric_mode_word">Prefer word-by-word lyrics</string>
     <string name="lyric_mode_line">Prefer line-by-line lyrics (better timing)</string>
     <string name="settings_prefer_word">Prefer word-by-word lyrics</string>
-    <string name="settings_prefer_word_desc">Off prefers line-timed lyrics, which are usually more accurate. The playing song is re-picked right away</string>
+    <string name="settings_prefer_word_desc">Off prefers line-timed lyrics for tighter sync; applies right away</string>
     <!-- "|" separates the words the demo lights up one by one; not real lyrics. -->
     <string name="lyric_mode_demo_1">The |wind |is |calling |my |name</string>
     <string name="lyric_mode_demo_2">Sing |along |word |by |word</string>

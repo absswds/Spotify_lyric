@@ -22,6 +22,22 @@ enum class MeteredState {
 
 object ConnectivityObserver {
 
+    private fun stateFromCaps(caps: NetworkCapabilities?): MeteredState {
+        if (caps == null) return MeteredState.NONE
+        return if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
+            MeteredState.UNMETERED
+        } else {
+            MeteredState.METERED
+        }
+    }
+
+    /** Synchronous snapshot of current network state. */
+    fun currentState(context: Context): MeteredState {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val activeNetwork = cm.activeNetwork ?: return MeteredState.NONE
+        return stateFromCaps(cm.getNetworkCapabilities(activeNetwork))
+    }
+
     /**
      * Emits [MeteredState] whenever the default network's metered status changes.
      *
@@ -30,31 +46,38 @@ object ConnectivityObserver {
      */
     fun observe(context: Context): Flow<MeteredState> = callbackFlow {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-
-        fun currentState(): MeteredState {
-            val activeNetwork = cm.activeNetwork ?: return MeteredState.NONE
-            val caps = cm.getNetworkCapabilities(activeNetwork) ?: return MeteredState.NONE
-            return if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
-                MeteredState.UNMETERED
-            } else {
-                // metered — mobile data, hotspot, or any capped connection
-                MeteredState.METERED
-            }
-        }
+        var activeDefaultNetwork: Network? = cm.activeNetwork
 
         // Emit the initial state immediately
-        trySend(currentState())
+        trySend(currentState(context))
 
         val callback = object : NetworkCallback() {
-            override fun onAvailable(network: Network) { trySend(currentState()) }
-            override fun onLost(network: Network) { trySend(currentState()) }
+            override fun onAvailable(network: Network) {
+                activeDefaultNetwork = network
+                trySend(stateFromCaps(cm.getNetworkCapabilities(network)))
+            }
+
+            override fun onLost(network: Network) {
+                if (activeDefaultNetwork == null || activeDefaultNetwork == network) {
+                    activeDefaultNetwork = null
+                    trySend(MeteredState.NONE)
+                }
+            }
+
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                trySend(currentState())
+                activeDefaultNetwork = network
+                trySend(stateFromCaps(caps))
             }
         }
 
-        cm.registerDefaultNetworkCallback(callback)
+        val registered = runCatching {
+            cm.registerDefaultNetworkCallback(callback)
+        }.isSuccess
 
-        awaitClose { cm.unregisterNetworkCallback(callback) }
+        awaitClose {
+            if (registered) {
+                runCatching { cm.unregisterNetworkCallback(callback) }
+            }
+        }
     }.distinctUntilChanged()
 }

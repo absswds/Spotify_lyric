@@ -46,7 +46,7 @@ Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Flui
 - Duet lines on opposite sides; translations under each line.
 - Rolling, blurred time digits; marquee for long titles and albums.
 - Layouts: phone portrait, landscape (Lyricify-like left block with cover, title, translate and menu buttons, progress, transport), tablet portrait, and split screen.
-- Adjustable cover size (small / medium / large, in every layout) and lyric line spacing.
+- Adjustable cover size (a slider, in every layout) and lyric line spacing.
 
 ### Lyric sources
 
@@ -72,6 +72,7 @@ Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Flui
 
 - LRCLIB, AMLL and manual lyrics are cached for offline use.
 - Lyrics from unofficial sources (NetEase, QQ Music, Kugou) are on by default, with a dedicated onboarding page explaining their use and responsibility; turn them off in onboarding or Settings to use LRCLIB and AMLL only. They stay in memory by default and are cached on the device only after you agree in the onboarding guide (changeable in Settings). The cache is for your own viewing; do not share or export it.
+- Playlist pre-caching searches the same sources as playback. It includes NetEase, QQ Music and Kugou only when you allowed caching them; otherwise it uses LRCLIB and AMLL.
 - Offline mode: when App Remote can't connect, the app reads Spotify's own MediaSession through [notification access](#permissions).
 
 ### Playback on another device (Spotify Connect)
@@ -85,7 +86,7 @@ Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Flui
 
 ### Translation and Chinese script
 
-- On-device ML Kit translation; shipped translations (NetEase) shown per line.
+- Translations shipped with the lyrics (NetEase, QQ Music, TTML) are shown per line. Other lines are sent from your device to Google Translate's web endpoint when online, with on-device ML Kit as the fallback; this happens only while translation is on.
 - In Chinese UI locales you choose (in onboarding and Settings) whether Traditional/Simplified conversion replaces the lyrics in place or appears below them.
 
 ### Battery
@@ -225,6 +226,7 @@ Many vendor ROMs (ColorOS, MIUI/HyperOS, OriginOS, MagicOS, etc.) aggressively k
 - **2026-10**: Multi-page onboarding for lyric sources, word/line preference with animated examples, and caching. Unofficial sources (NetEase, QQ Music, Kugou) are on by default and can be disabled. Copyright notice appears before cache-related screens.
   - Settings can prefer word-by-word or line-by-line lyrics.
   - Fixed: stale lyrics when mobile data isn't allowed; missing candidates on the correction screen; offset residue after source changes; Spotify authorization error text; Kugou results cancelled too early; compound credit lines; doubled glyphs on wrapped word-timed lines.
+- **2026-12** (v2.0.0): Material 3 redesign with light/dark and dynamic colour; better translation, overlapping duets and background vocals; more reliable QQ Music and Kugou search and faster playlist pre-caching; cover size slider; fixed lyrics freezing in the background and covers flickering.
 
 ---
 
@@ -263,7 +265,7 @@ app/src/main/java/com/example/spotifylyricsproxy/
 | Async | Kotlin Coroutines + Flow |
 | Background | Foreground service + WorkManager |
 | Images | Coil |
-| Translation | ML Kit (on-device translation and language ID) |
+| Translation | Google Translate web endpoint when online; ML Kit (on-device translation and language ID) |
 | Spotify | Spotify Android SDK (App Remote + Auth) + Web API |
 
 ---

@@ -11,22 +11,24 @@ import com.example.spotifylyricsproxy.core.model.LyricCandidate
 import com.example.spotifylyricsproxy.database.AppDatabase
 import com.example.spotifylyricsproxy.database.entity.LyricCacheEntity
 import com.example.spotifylyricsproxy.database.entity.PlaylistCacheJobEntity
-import com.example.spotifylyricsproxy.lyrics.LyricMatcher
-import com.example.spotifylyricsproxy.lyrics.lrclib.LrclibLyricsSource
-import com.example.spotifylyricsproxy.lyrics.lrclib.LyricsSearchRequest
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyPlaylistItem
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyWebApiClient
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyTokenStore
 import com.spotify.sdk.android.auth.AuthorizationRequest
 import com.spotify.sdk.android.auth.AuthorizationResponse
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val RETRY_AFTER_MS = 7 * 24 * 60 * 60 * 1000L
 
@@ -72,7 +74,7 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
     )
 
     private val db = AppDatabase.getInstance(application)
-    private val lyricsSource = LrclibLyricsSource()
+    private val lyricsRepo = com.example.spotifylyricsproxy.lyrics.LyricsRepository.getInstance(db)
 
     /** Web API access token — shared with PlaybackVM via SpotifyAuthHolder */
     private val accessToken: String?
@@ -125,38 +127,43 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun authorize(activity: Activity) {
-        // Generate PKCE parameters
         val codeVerifier = generateCodeVerifier()
         val codeChallenge = generateCodeChallenge(codeVerifier)
         pkceCodeVerifier = codeVerifier
+        SpotifyTokenStore.savePkceVerifier(codeVerifier)
 
-        // Build authorization URL
         val scopes = webApiScopes.joinToString(" ")
+        val encodedRedirect = java.net.URLEncoder.encode(redirectUri, "UTF-8")
         val authUrl = "https://accounts.spotify.com/authorize" +
             "?client_id=$clientId" +
             "&response_type=code" +
-            "&redirect_uri=$redirectUri" +
+            "&redirect_uri=$encodedRedirect" +
             "&scope=${java.net.URLEncoder.encode(scopes, "UTF-8")}" +
             "&code_challenge_method=S256" +
             "&code_challenge=$codeChallenge" +
             "&show_dialog=true"
 
-        // Open in browser (bypasses Spotify App native auth cache)
         val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(authUrl))
-        activity.startActivity(intent)
+        runCatching { activity.startActivity(intent) }
+            .onFailure { _toastMessage.value = getApplication<Application>().getString(R.string.error_auth_required) }
     }
 
     /** Handle the redirect from the browser-based PKCE auth flow */
     suspend fun handlePKCEAuthRedirect(uri: android.net.Uri): Boolean {
         val code = uri.getQueryParameter("code") ?: return false
-        val verifier = pkceCodeVerifier ?: return false
+        val verifier = pkceCodeVerifier ?: SpotifyTokenStore.consumePkceVerifier() ?: return false
         pkceCodeVerifier = null
+        SpotifyTokenStore.consumePkceVerifier()
 
         return try {
-            val token = exchangeCodeForToken(code, verifier)
-            if (token != null) {
-                SpotifyAuthHolder.accessToken = token
-                SpotifyTokenStore.save(token)
+            val tokenResult = exchangeCodeForToken(code, verifier)
+            if (tokenResult != null) {
+                SpotifyAuthHolder.accessToken = tokenResult.accessToken
+                SpotifyTokenStore.save(
+                    accessToken = tokenResult.accessToken,
+                    refreshToken = tokenResult.refreshToken,
+                    expiresInSec = tokenResult.expiresInSec
+                )
                 _isAuthorized.value = true
                 loadPlaylists()
                 Log.i("PrecacheVM", "PKCE auth successful, token with playlist scopes obtained")
@@ -166,6 +173,8 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
                 _toastMessage.value = getApplication<Application>().getString(R.string.error_auth_required)
                 false
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("PrecacheVM", "PKCE code exchange failed", e)
             _toastMessage.value = getApplication<Application>().getString(R.string.error_auth_required) + ": ${e.message}"
@@ -195,8 +204,14 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
             .trimEnd('=')
     }
 
+    private data class PkceTokenResult(
+        val accessToken: String,
+        val refreshToken: String?,
+        val expiresInSec: Long?
+    )
+
     /** Exchange the authorization code for an access token */
-    private suspend fun exchangeCodeForToken(code: String, verifier: String): String? = withContext(Dispatchers.IO) {
+    private suspend fun exchangeCodeForToken(code: String, verifier: String): PkceTokenResult? = withContext(Dispatchers.IO) {
         val formBody = okhttp3.FormBody.Builder()
             .add("grant_type", "authorization_code")
             .add("code", code)
@@ -210,22 +225,23 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
             .post(formBody)
             .build()
 
-        val client = okhttp3.OkHttpClient.Builder()
-            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
-
-        val response = client.newCall(request).execute()
-        val responseBody = response.body?.string()
-        Log.i("PrecacheVM", "Token exchange -> HTTP ${response.code}")
-        response.close()
-        if (response.isSuccessful && responseBody != null) {
-            val json = org.json.JSONObject(responseBody)
-            val token = json.optString("access_token")
-            if (token.isNotEmpty()) token else null
-        } else {
-            Log.e("PrecacheVM", "Token exchange failed: $responseBody")
-            null
+        SpotifyWebApiClient.httpClient.newCall(request).execute().use { response ->
+            val responseBody = response.body?.string()
+            Log.i("PrecacheVM", "Token exchange -> HTTP ${response.code}")
+            if (response.isSuccessful && responseBody != null) {
+                val json = org.json.JSONObject(responseBody)
+                val token = json.optString("access_token")
+                if (token.isNotEmpty()) {
+                    PkceTokenResult(
+                        accessToken = token,
+                        refreshToken = json.optString("refresh_token").takeIf { it.isNotBlank() },
+                        expiresInSec = json.optLong("expires_in", 0L).takeIf { it > 0L }
+                    )
+                } else null
+            } else {
+                Log.e("PrecacheVM", "Token exchange failed: $responseBody")
+                null
+            }
         }
     }
 
@@ -244,12 +260,14 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
                         "${playlists.count { it.canReadItems(me.id) }} can be precached"
                 )
                 _playlists.value = playlists
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PrecacheVM", "Failed to load playlists", e)
-                // Detect auth errors (invalid/insufficient token) and reset auth state
                 val isAuthError = isAuthError(e)
                 if (isAuthError) {
                     SpotifyAuthHolder.accessToken = null
+                    SpotifyTokenStore.clear()
                     _isAuthorized.value = false
                     _currentUserId.value = ""
                     _toastMessage.value = getApplication<Application>().getString(R.string.error_auth_required)
@@ -275,7 +293,7 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
         val playlistId = playlist.id
         val playlistName = playlist.name
         if (!playlist.canReadItems(_currentUserId.value)) {
-            _toastMessage.value = getApplication<Application>().getString(R.string.precache_owner_only, 0)
+            _toastMessage.value = getApplication<Application>().getString(R.string.precache_owner_only, playlist.tracks.total)
             Log.w(
                 "PrecacheVM",
                 "Skip playlist=$playlistId owner=${playlist.owner?.id} collaborative=${playlist.collaborative}; " +
@@ -286,10 +304,9 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
 
         // Show immediate progress
         val estimatedTotal = playlist.tracks.total.coerceAtLeast(1)
-        _progressMap.value = _progressMap.value + (playlistId to PrecacheProgress(
-            isRunning = true,
-            totalTracks = estimatedTotal
-        ))
+        _progressMap.update {
+            it + (playlistId to PrecacheProgress(isRunning = true, totalTracks = estimatedTotal))
+        }
         _toastMessage.value = getApplication<Application>().getString(R.string.precache_cd_start) + " $playlistName..."
         Log.i("PrecacheVM", "Launch precache coroutine for $playlistName")
 
@@ -304,104 +321,83 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
                     withContext(Dispatchers.Main) {
                         saveJob(playlistId, playlistName, 0, 0, 0, 0)
                         _toastMessage.value = getApplication<Application>().getString(R.string.precache_empty)
-                        _progressMap.value = _progressMap.value - playlistId
+                        _progressMap.update { it - playlistId }
                     }
                     return@launch
                 }
 
                 Log.i("PrecacheVM", "Fetched $total tracks for $playlistName")
 
-                // 2. Process each track
-                var cached = 0
-                var failed = 0
-                var notFound = 0
-                var processed = 0
+                // 2. Process tracks (up to 3 in flight)
+                val cached = AtomicInteger(0)
+                val failed = AtomicInteger(0)
+                val notFound = AtomicInteger(0)
+                val processed = AtomicInteger(0)
+                val semaphore = Semaphore(3)
 
-                for ((trackId, title, artist, durationMs) in tracks) {
-                    if (trackId.isBlank()) continue
-
-                    // Skip if already cached
-                    val existing = db.lyricCacheDao().getByTrackId(trackId)
-                    if (existing != null && existing.fetchStatus == "success") {
-                        cached++
-                    } else {
-                        try {
-                            val candidates = lyricsSource.search(
-                                LyricsSearchRequest(title, artist, "", durationMs)
-                            )
-                            if (candidates.isNotEmpty()) {
-                                val best = candidates.maxByOrNull {
-                                    LyricMatcher.score(it, title, artist, "", durationMs).score
-                                }
-                                if (best != null) {
-                                    val scored = LyricMatcher.score(best, title, artist, "", durationMs)
-                                    val status = when {
-                                        !scored.syncedLyrics.isNullOrEmpty() -> "success"
-                                        !scored.plainLyrics.isNullOrEmpty() -> "plain_only"
-                                        else -> "not_found"
+                coroutineScope {
+                    for ((trackId, title, artist, durationMs) in tracks) {
+                        if (trackId.isBlank()) continue
+                        launch {
+                            semaphore.withPermit {
+                                try {
+                                    // Same providers and scoring as playback (unofficial ones only
+                                    // when the user allowed caching them); LRCLIB alone used to leave
+                                    // most Chinese/Korean songs not_found.
+                                    if (lyricsRepo.precacheTrack(trackId, title, artist, durationMs)) {
+                                        cached.incrementAndGet()
+                                    } else {
+                                        notFound.incrementAndGet()
                                     }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.e("PrecacheVM", "Failed for $title", e)
                                     db.lyricCacheDao().upsert(
-                                        LyricCacheEntity(
-                                            spotifyTrackId = trackId,
+                                        failedCacheEntry(
+                                            trackId = trackId,
                                             title = title,
                                             artist = artist,
-                                            durationMs = durationMs,
-                                            source = "lrclib",
-                                            syncedLyrics = scored.syncedLyrics,
-                                            plainLyrics = scored.plainLyrics,
-                                            fetchStatus = status,
-                                            confidenceScore = scored.score
+                                            durationMs = durationMs
                                         )
                                     )
-                                    if (status == "success") cached++ else notFound++
-                                } else {
-                                    notFound++
+                                    failed.incrementAndGet()
                                 }
-                            } else {
-                                db.lyricCacheDao().upsert(
-                                    LyricCacheEntity(
-                                        spotifyTrackId = trackId,
-                                        title = title,
-                                        artist = artist,
-                                        durationMs = durationMs,
-                                        fetchStatus = "not_found",
-                                        nextRetryAt = System.currentTimeMillis() + RETRY_AFTER_MS
-                                    )
+                                val done = processed.incrementAndGet()
+                                val pct = (done * 100) / total
+                                updateProgress(
+                                    playlistId,
+                                    pct,
+                                    cached.get(),
+                                    failed.get(),
+                                    notFound.get(),
+                                    null
                                 )
-                                notFound++
                             }
-                        } catch (e: Exception) {
-                            Log.e("PrecacheVM", "Failed for $title", e)
-                            db.lyricCacheDao().upsert(
-                                failedCacheEntry(
-                                    trackId = trackId,
-                                    title = title,
-                                    artist = artist,
-                                    durationMs = durationMs
-                                )
-                            )
-                            failed++
                         }
                     }
-
-                    processed++
-                    val pct = (processed * 100) / total
-                    updateProgress(playlistId, pct, cached, failed, notFound, null)
                 }
 
                 // 3. Save result
+                val finalCached = cached.get()
+                val finalFailed = failed.get()
+                val finalNotFound = notFound.get()
                 withContext(Dispatchers.Main) {
-                    saveJob(playlistId, playlistName, total, cached, failed, notFound)
-                    _toastMessage.value = getApplication<Application>().getString(R.string.precache_complete_format, cached, total)
-                    _progressMap.value = _progressMap.value - playlistId
+                    saveJob(playlistId, playlistName, total, finalCached, finalFailed, finalNotFound)
+                    _toastMessage.value = getApplication<Application>().getString(R.string.precache_complete_format, finalCached, total)
+                    _progressMap.update { it - playlistId }
                 }
 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("PrecacheVM", "Precache failed for $playlistName", e)
                 withContext(Dispatchers.Main) {
-                    _progressMap.value = _progressMap.value + (playlistId to PrecacheProgress(
-                        isRunning = false, isError = true, errorMessage = e.message
-                    ))
+                    _progressMap.update {
+                        it + (playlistId to PrecacheProgress(
+                            isRunning = false, isError = true, errorMessage = e.message
+                        ))
+                    }
                     _toastMessage.value = getApplication<Application>().getString(R.string.error_precache_failed) + ": ${e.message}"
                 }
             }
@@ -413,10 +409,7 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
         playlistId: String
     ): List<CachedTrack> {
         val result = mutableListOf<CachedTrack>()
-        val client = OkHttpClient.Builder()
-            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
+        val client = SpotifyWebApiClient.httpClient
 
         // 1. Verify token by calling /v1/me
         try {
@@ -424,65 +417,64 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
                 .url("https://api.spotify.com/v1/me")
                 .header("Authorization", "Bearer $token")
                 .build()
-            val meResp = client.newCall(meReq).execute()
-            val meBody = meResp.body?.string()
-            Log.i("PrecacheVM", "GET /v1/me -> HTTP ${meResp.code}, body=${meBody?.take(200)}")
-            if (meResp.code == 403) {
-                Log.w("PrecacheVM", "Token lacks required scopes for Web API")
+            client.newCall(meReq).execute().use { meResp ->
+                val meBody = meResp.body?.string()
+                Log.i("PrecacheVM", "GET /v1/me -> HTTP ${meResp.code}, body=${meBody?.take(200)}")
+                if (meResp.code == 403) {
+                    Log.w("PrecacheVM", "Token lacks required scopes for Web API")
+                }
             }
-            meResp.close()
         } catch (e: Exception) {
             Log.w("PrecacheVM", "GET /v1/me failed", e)
         }
 
-        // 2. Fetch tracks with pagination. Spotify's current endpoint is /items;
-        // /tracks is deprecated and can return 403 for newer apps.
+        // 2. Fetch tracks with pagination.
         var offset = 0
         var batchTotal = 0
 
         do {
             val url = "https://api.spotify.com/v1/playlists/$playlistId/items?limit=100&offset=$offset"
             val req = Request.Builder().url(url).header("Authorization", "Bearer $token").build()
-            val resp = client.newCall(req).execute()
-            val body = resp.body?.string()
-            Log.i("PrecacheVM", "GET playlist items offset=$offset -> HTTP ${resp.code}, body=${body?.take(500)}")
+            var rawPageSize = 0
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string()
+                Log.i("PrecacheVM", "GET playlist items offset=$offset -> HTTP ${resp.code}, body=${body?.take(500)}")
 
-            if (!resp.isSuccessful || body == null) {
-                val errorBody = body?.take(200) ?: "empty body"
-                if (resp.code == 403) {
-                    throw RuntimeException(getApplication<Application>().getString(R.string.error_fetch_playlist))
+                if (!resp.isSuccessful || body == null) {
+                    val errorBody = body?.take(200) ?: "empty body"
+                    if (resp.code == 403) {
+                        throw RuntimeException(getApplication<Application>().getString(R.string.error_fetch_playlist))
+                    }
+                    throw RuntimeException("HTTP ${resp.code}: $errorBody")
                 }
-                throw RuntimeException("HTTP ${resp.code}: $errorBody")
-            }
 
-            val json = org.json.JSONObject(body)
-            if (batchTotal == 0) batchTotal = json.optInt("total", 0)
-            val itemsArray = json.optJSONArray("items")
-            var count = 0
+                val json = org.json.JSONObject(body)
+                if (batchTotal == 0) batchTotal = json.optInt("total", 0)
+                val itemsArray = json.optJSONArray("items")
+                rawPageSize = itemsArray?.length() ?: 0
 
-            if (itemsArray != null) {
-                for (i in 0 until itemsArray.length()) {
-                    val item = itemsArray.getJSONObject(i)
-                    val trackJson = item.optJSONObject("item") ?: item.optJSONObject("track") ?: continue
-                    val trackId = trackJson.optString("id", "")
-                    val name = trackJson.optString("name", "")
-                    val artistsArray = trackJson.optJSONArray("artists")
-                    val artist = if (artistsArray != null) {
-                        (0 until artistsArray.length()).joinToString(", ") { j ->
-                            artistsArray.getJSONObject(j).optString("name", "")
+                if (itemsArray != null) {
+                    for (i in 0 until itemsArray.length()) {
+                        val item = itemsArray.getJSONObject(i)
+                        val trackJson = item.optJSONObject("item") ?: item.optJSONObject("track") ?: continue
+                        val trackId = trackJson.optString("id", "").takeIf { it != "null" }.orEmpty()
+                        val name = trackJson.optString("name", "")
+                        val artistsArray = trackJson.optJSONArray("artists")
+                        val artist = if (artistsArray != null) {
+                            (0 until artistsArray.length()).joinToString(", ") { j ->
+                                artistsArray.getJSONObject(j).optString("name", "")
+                            }
+                        } else ""
+                        val durationMs = trackJson.optLong("duration_ms", 0)
+                        if (trackId.isNotEmpty()) {
+                            result.add(CachedTrack(trackId, name, artist, durationMs))
                         }
-                    } else ""
-                    val durationMs = trackJson.optLong("duration_ms", 0)
-                    if (trackId.isNotEmpty()) {
-                        result.add(CachedTrack(trackId, name, artist, durationMs))
-                        count++
                     }
                 }
             }
 
-            resp.close()
             offset += 100
-            if (count == 0) break
+            if (rawPageSize < 100) break
         } while (offset < batchTotal)
 
         Log.i("PrecacheVM", "Fetched ${result.size} tracks total")
@@ -497,15 +489,17 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
         notFound: Int,
         label: String?
     ) {
-        val current = _progressMap.value.getOrDefault(playlistId, PrecacheProgress())
-        _progressMap.value = _progressMap.value + (playlistId to current.copy(
-            isRunning = true,
-            progressPercent = if (percent >= 0) percent else current.progressPercent,
-            cachedTracks = cached,
-            failedTracks = failed,
-            notFoundTracks = notFound,
-            totalTracks = current.totalTracks.coerceAtLeast(cached + failed + notFound)
-        ))
+        _progressMap.update { map ->
+            val current = map.getOrDefault(playlistId, PrecacheProgress())
+            map + (playlistId to current.copy(
+                isRunning = true,
+                progressPercent = if (percent >= 0) percent else current.progressPercent,
+                cachedTracks = cached,
+                failedTracks = failed,
+                notFoundTracks = notFound,
+                totalTracks = current.totalTracks.coerceAtLeast(cached + failed + notFound)
+            ))
+        }
     }
 
     private suspend fun saveJob(
@@ -535,6 +529,7 @@ class PrecacheViewModel(application: Application) : AndroidViewModel(application
 
     fun logout() {
         SpotifyAuthHolder.accessToken = null
+        SpotifyTokenStore.clear()
         _isAuthorized.value = false
         _playlists.value = emptyList()
         _currentUserId.value = ""

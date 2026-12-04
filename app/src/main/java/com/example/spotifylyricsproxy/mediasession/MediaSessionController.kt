@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.support.v4.media.MediaDescriptionCompat
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -14,6 +15,7 @@ import com.example.spotifylyricsproxy.R
 import com.example.spotifylyricsproxy.core.model.LrcLine
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyRemoteRepository
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyTrackInfo
+import kotlin.math.abs
 
 /**
  * MediaSessionCompat controller that proxies to Spotify App Remote.
@@ -22,6 +24,7 @@ import com.example.spotifylyricsproxy.spotify.remote.SpotifyTrackInfo
 class MediaSessionController(
     private val spotifyRepository: SpotifyRemoteRepository
 ) {
+    private var appContext: Context? = null
     private var mediaSession: MediaSessionCompat? = null
     private var callback: ProxyCallback? = null
 
@@ -29,29 +32,43 @@ class MediaSessionController(
 
     private var reclaiming = false
 
+    // Downscaled copy for Binder IPC (MediaMetadata + QueueItem) to avoid TransactionTooLargeException
+    private var lastSourceArtId: Int = 0
+    private var lastScaledArt: Bitmap? = null
+    private var lastQueueTrackId: String = ""
+    private var lastQueueTitle: String = ""
+    private var lastQueueArtId: Int = 0
+    private var lastPublishedState: Int = PlaybackStateCompat.STATE_NONE
+    private var lastPublishedTrackId: String = ""
+    private var lastPublishedPositionMs: Long = 0L
+    private var lastPublishedAtElapsed: Long = 0L
+
     fun create(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
         val cb = ProxyCallback()
         callback = cb
 
-        val mediaButtonReceiverComponent = ComponentName(context, MediaButtonReceiver::class.java)
-        mediaSession = MediaSessionCompat(context, TAG, mediaButtonReceiverComponent, null).apply {
+        val mediaButtonReceiverComponent = ComponentName(ctx, MediaButtonReceiver::class.java)
+        mediaSession = MediaSessionCompat(ctx, TAG, mediaButtonReceiverComponent, null).apply {
             setCallback(cb)
+            @Suppress("DEPRECATION")
             setFlags(
                 MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
-                MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
+                    MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS
             )
             // Tell the system that tapping the media card opens our app
             setSessionActivity(
                 PendingIntent.getActivity(
-                    context,
+                    ctx,
                     0,
-                    Intent(context, MainActivity::class.java).apply {
+                    Intent(ctx, MainActivity::class.java).apply {
                         flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                     },
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             )
-            setQueueTitle(context.getString(R.string.mediasession_queue_title))
+            setQueueTitle(ctx.getString(R.string.mediasession_queue_title))
             isActive = true
         }
     }
@@ -63,6 +80,8 @@ class MediaSessionController(
         mediaSession?.release()
         mediaSession = null
         callback = null
+        lastScaledArt = null
+        lastSourceArtId = 0
     }
 
     fun updateForTrack(
@@ -71,16 +90,20 @@ class MediaSessionController(
         albumArt: Bitmap?,
         playbackPositionMs: Long = track.playbackPositionMs
     ) {
+        val trackChanged = track.trackId != currentTrack.trackId
         currentTrack = track
         val isPlaying = track.trackId.isNotBlank() && !track.isPaused
 
+        val waitingLabel = appContext?.getString(R.string.playback_title_waiting) ?: "Spotify"
         val title = currentLine?.text?.takeIf { it.isNotBlank() }
-            ?: track.title.ifBlank { "等待播放" }
+            ?: track.title.ifBlank { waitingLabel }
         val subtitle = if (track.title.isNotBlank() && track.artist.isNotBlank()) {
             "${track.title} - ${track.artist}"
         } else {
             track.title.ifBlank { track.artist }
         }
+
+        val sessionArt = downscaleForSession(albumArt)
 
         // Update metadata
         val metadata = MediaMetadataCompat.Builder()
@@ -89,31 +112,56 @@ class MediaSessionController(
             .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, track.durationMs)
             .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, track.album)
             .apply {
-                albumArt?.let { bitmap ->
+                sessionArt?.let { bitmap ->
                     putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bitmap)
                 }
             }
             .build()
         mediaSession?.setMetadata(metadata)
 
-        // Update queue (single item so the system recognizes us as a media player)
-        val description = MediaDescriptionCompat.Builder()
-            .setMediaId(track.trackId)
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .apply {
-                albumArt?.let { bitmap ->
-                    setIconBitmap(bitmap)
+        // Only update the queue when track or artwork changes (not on every lyric line),
+        // keeping Binder IPC lightweight.
+        val artId = albumArt?.let(System::identityHashCode) ?: 0
+        if (track.trackId != lastQueueTrackId || artId != lastQueueArtId || (lastQueueTitle.isEmpty() && title.isNotEmpty())) {
+            lastQueueTrackId = track.trackId
+            lastQueueTitle = track.title.ifBlank { waitingLabel }
+            lastQueueArtId = artId
+            val description = MediaDescriptionCompat.Builder()
+                .setMediaId(track.trackId)
+                .setTitle(lastQueueTitle)
+                .setSubtitle(subtitle)
+                .apply {
+                    sessionArt?.let { bitmap ->
+                        setIconBitmap(bitmap)
+                    }
                 }
-            }
-            .build()
-        @Suppress("DEPRECATION")
-        val queue = android.support.v4.media.session.MediaSessionCompat.QueueItem(
-            description, track.trackId.hashCode().toLong()
-        )
-        mediaSession?.setQueue(listOf(queue))
+                .build()
+            @Suppress("DEPRECATION")
+            val queue = MediaSessionCompat.QueueItem(
+                description, track.trackId.hashCode().toLong()
+            )
+            mediaSession?.setQueue(listOf(queue))
+        }
 
-        updatePlaybackState(isPlaying, playbackPositionMs)
+        updatePlaybackState(isPlaying, playbackPositionMs, force = trackChanged)
+    }
+
+    private fun downscaleForSession(source: Bitmap?): Bitmap? {
+        if (source == null || source.isRecycled) return null
+        val id = System.identityHashCode(source)
+        if (id == lastSourceArtId && lastScaledArt?.isRecycled == false) return lastScaledArt
+        val maxDim = maxOf(source.width, source.height)
+        val scaled = if (maxDim > SESSION_ART_MAX_PX && source.width > 0 && source.height > 0) {
+            val scale = SESSION_ART_MAX_PX.toFloat() / maxDim
+            val w = (source.width * scale).toInt().coerceAtLeast(1)
+            val h = (source.height * scale).toInt().coerceAtLeast(1)
+            runCatching { Bitmap.createScaledBitmap(source, w, h, true) }.getOrNull() ?: source
+        } else {
+            source
+        }
+        lastSourceArtId = id
+        lastScaledArt = scaled
+        return scaled
     }
 
     /**
@@ -131,10 +179,14 @@ class MediaSessionController(
     fun beginReclaim(positionMs: Long): Boolean {
         if (currentTrack.trackId.isBlank() || currentTrack.isPaused) return false
         reclaiming = true
+        val clampedPos = positionMs.coerceAtLeast(0L)
+        lastPublishedState = PlaybackStateCompat.STATE_PAUSED
+        lastPublishedPositionMs = clampedPos
+        lastPublishedAtElapsed = SystemClock.elapsedRealtime()
         mediaSession?.setPlaybackState(
             PlaybackStateCompat.Builder()
                 .setActions(TRANSPORT_ACTIONS)
-                .setState(PlaybackStateCompat.STATE_PAUSED, positionMs, 0f)
+                .setState(PlaybackStateCompat.STATE_PAUSED, clampedPos, 0f)
                 .build()
         )
         return true
@@ -143,24 +195,42 @@ class MediaSessionController(
     fun endReclaim(positionMs: Long) {
         if (!reclaiming) return
         reclaiming = false
-        updatePlaybackState(isPlaying = !currentTrack.isPaused, positionMs = positionMs)
+        updatePlaybackState(isPlaying = !currentTrack.isPaused, positionMs = positionMs, force = true)
     }
 
     /**
      * Update just the playback state (position, playing/paused).
      */
-    fun updatePlaybackState(isPlaying: Boolean, positionMs: Long) {
+    fun updatePlaybackState(isPlaying: Boolean, positionMs: Long, force: Boolean = false) {
         // Keep the reclaim's PAUSED step until endReclaim(); the position tick would undo it.
         if (reclaiming) return
-        val actions = TRANSPORT_ACTIONS
 
         val state = if (isPlaying) PlaybackStateCompat.STATE_PLAYING
         else if (currentTrack.trackId.isNotBlank()) PlaybackStateCompat.STATE_PAUSED
         else PlaybackStateCompat.STATE_NONE
 
+        val now = SystemClock.elapsedRealtime()
+        val clampedPos = positionMs.coerceAtLeast(0L)
+        val sameStateAndTrack =
+            state == lastPublishedState && currentTrack.trackId == lastPublishedTrackId
+        val jumped = positionJumped(
+            lastPos = lastPublishedPositionMs,
+            lastAt = lastPublishedAtElapsed,
+            lastPlaying = lastPublishedState == PlaybackStateCompat.STATE_PLAYING,
+            now = now,
+            newPos = clampedPos
+        )
+        if (!force && sameStateAndTrack && !jumped) {
+            return
+        }
+        lastPublishedState = state
+        lastPublishedTrackId = currentTrack.trackId
+        lastPublishedPositionMs = clampedPos
+        lastPublishedAtElapsed = now
+
         val playbackState = PlaybackStateCompat.Builder()
-            .setActions(actions)
-            .setState(state, positionMs, if (isPlaying) 1.0f else 0.0f)
+            .setActions(TRANSPORT_ACTIONS)
+            .setState(state, clampedPos, if (isPlaying) 1.0f else 0.0f)
             .build()
         mediaSession?.setPlaybackState(playbackState)
     }
@@ -178,9 +248,24 @@ class MediaSessionController(
 
     companion object {
         private const val TAG = "LyricsMediaSession"
+        private const val SESSION_ART_MAX_PX = 720
 
         /** How long the reclaim's PAUSED step lasts; see [beginReclaim]. */
         const val RECLAIM_GAP_MS = 500L
+
+        internal const val SEEK_REPUBLISH_THRESHOLD_MS = 1500L
+
+        internal fun positionJumped(
+            lastPos: Long,
+            lastAt: Long,
+            lastPlaying: Boolean,
+            now: Long,
+            newPos: Long
+        ): Boolean {
+            val elapsed = if (lastPlaying) (now - lastAt).coerceAtLeast(0L) else 0L
+            val expected = lastPos + elapsed
+            return abs(newPos - expected) > SEEK_REPUBLISH_THRESHOLD_MS
+        }
     }
 }
 

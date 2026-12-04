@@ -10,5 +10,6 @@ data class LyricCandidate(
     val plainLyrics: String? = null,
     val translation: String? = null,
     val source: String = "lrclib",
-    val score: Int = 0
+    val score: Int = 0,
+    val artistAliases: List<String> = emptyList()
 )

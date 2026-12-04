@@ -1,6 +1,7 @@
 package com.example.spotifylyricsproxy.lyrics
 
 import com.example.spotifylyricsproxy.core.AppSettings
+import com.example.spotifylyricsproxy.core.ChineseConverter
 import android.os.SystemClock
 import android.util.Log
 import com.example.spotifylyricsproxy.core.model.LrcLine
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -35,14 +37,14 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
          * Below this the best candidate matched the title but not the artist (e.g. another
          * singer's song of the same name): don't show it or cache it; offer a manual search.
          */
-        private const val MIN_ACCEPT_SCORE = 50
-        private const val EARLY_GRACE_MS = 600L
+        private const val MIN_ACCEPT_SCORE = LyricRanker.MIN_ACCEPT_SCORE
+        /** Cache score of a candidate the user picked by hand; see [isUserPick]. */
+        private const val USER_PICK_SCORE = 100
+        private const val EARLY_GRACE_MS = 3_000L
         /** NetEase YRC word timing: `[lineStart,lineDur](wordStart,wordDur,0)`. */
         private val YRC_HINT = Regex("""^\[\d+,\d+]\(\d+,\d+,\d+\)""", RegexOption.MULTILINE)
-        private const val CONSENSUS_OK = 0.6
-        private const val CONSENSUS_BAD = 0.3
         /** Per-provider cap so the fastest good answer is not held back by a slow one. */
-        private const val SOURCE_TIMEOUT_MS = 5_000L
+        private const val SOURCE_TIMEOUT_MS = 8_000L
         /** Kugou checks several endpoints sequentially for word-timed lyrics. */
         private const val KUGOU_TIMEOUT_MS = 10_000L
         private const val NETEASE_SOURCE = "netease"
@@ -88,8 +90,14 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
 
     /** Query every source IN PARALLEL, collect all candidates, return all for scoring. */
     /** [waitAll]: the correction screen wants every version, so no early finish. */
-    private suspend fun aggregateSearch(request: LyricsSearchRequest, waitAll: Boolean = false): List<LyricCandidate> = coroutineScope {
-        val sources = sources
+    private suspend fun aggregateSearch(
+        request: LyricsSearchRequest,
+        waitAll: Boolean = false,
+        stopOnAmll: Boolean = false,
+        include: (String) -> Boolean = { true }
+    ): List<LyricCandidate> = coroutineScope {
+        val sources = sources.filter { include(it.name) }
+        if (sources.isEmpty()) return@coroutineScope emptyList()
         val allCandidates = mutableListOf<LyricCandidate>()
         val results = kotlinx.coroutines.channels.Channel<Pair<String, List<LyricCandidate>>>(sources.size)
         val jobs = sources.map { source ->
@@ -107,13 +115,14 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             val (source, candidates) = batch
             allCandidates.addAll(candidates)
             if (source == com.example.spotifylyricsproxy.lyrics.kugou.KugouLyricsSource.NAME) kugouResponded = true
+            val hasAmllHit = allCandidates.any { it.source == AmllTtmlLyricsSource.SOURCE && !it.syncedLyrics.isNullOrEmpty() }
             if (waitAll) {
-                // keep the full timeout
-            } else if (allCandidates.any { it.source == AmllTtmlLyricsSource.SOURCE && !it.syncedLyrics.isNullOrEmpty() }) {
+                if (stopOnAmll && hasAmllHit) deadline = 0L
+            } else if (hasAmllHit) {
                 deadline = 0L
-            } else if (allCandidates.map { it.source }.distinct().size >= 2 &&
-                allCandidates.any { c -> c.syncedLyrics?.let { YRC_HINT.containsMatchIn(it) || it.trimStart().startsWith("<tt") } == true }
-            ) {
+            } else if (allCandidates.map { it.source }.distinct().size >= 2) {
+                // Two providers answered: give the rest a few seconds, not a split second
+                // (a 600 ms grace cut QQ/Kugou off whenever NetEase and LRCLIB were fast).
                 // Word-timing preference is common for Kugou: don't cancel it just because
                 // another provider returned first. It still has its own bounded timeout.
                 if (!AppSettings.preferWordLyrics.value || kugouResponded) {
@@ -144,65 +153,32 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
     private val rejectedDao = database.rejectedLyricMatchDao()
 
     /**
-     * Penalize cover/remix/fan versions so original recordings rank higher, and prefer
-     * word-timed lyrics: an AMLL hit is keyed by the exact Spotify id, so it scores a full 100;
-     * other word-level results get a small nudge over line-only ones of similar score.
+     * A candidate the user chose in the correction screen. [selectCandidate] caches it at
+     * [USER_PICK_SCORE]; automatic scores stay below that (base ≤ 88, +5 word bonus), except
+     * AMLL, which is an exact match and never re-searched anyway.
      */
-    private fun adjustForQuality(list: List<LyricCandidate>): List<LyricCandidate> {
-        val parsed = list.map { c -> c.source to (c.syncedLyrics?.let { LrcParser.parse(it) } ?: emptyList()) }
-        val agreement = LyricConsensus.bestAgreement(parsed)
-        // Other sources agree with each other: a candidate that disagrees with all of
-        // them is likely the wrong song or badly timed.
-        val othersAgree = agreement.any { it != null && it >= CONSENSUS_OK }
-        val preferWords = AppSettings.preferWordLyrics.value
-        return list.mapIndexed { i, c ->
-            var score = c.score
-            if (LyricMatcher.looksLikeCover(c.trackName)) score -= 30
-            val agree = agreement[i]
-            if (c.source == AmllTtmlLyricsSource.SOURCE) {
-                score = 100 // exact Spotify-id match
-            } else {
-                // Word timing is only worth preferring when its timing is confirmed
-                // (or there is nothing to compare against).
-                val hasWords = parsed[i].second.any { it.words.isNotEmpty() }
-                if (preferWords && hasWords && (agree == null || agree >= CONSENSUS_OK)) {
-                    score = (score + 5).coerceAtMost(100)
-                }
-                if (othersAgree && agree != null && agree < CONSENSUS_BAD) score -= 25
-                // Unconfirmed word timing must not win a tie against line-only lyrics.
-                else if (agree != null && agree < CONSENSUS_OK && parsed[i].second.any { it.words.isNotEmpty() }) score -= 1
-            }
-            Log.i(TAG, "Quality: source=${c.source} base=${c.score} final=$score agree=$agree words=${parsed[i].second.any { it.words.isNotEmpty() }} lines=${parsed[i].second.size}")
-            c.copy(score = score)
-        }
-    }
-
-    private fun hasWordTiming(c: LyricCandidate): Boolean =
-        c.syncedLyrics?.let { LrcParser.parse(it).any { l -> l.words.isNotEmpty() } } == true
+    private fun isUserPick(e: LyricCacheEntity): Boolean =
+        e.fetchStatus == "success" && e.confidenceScore >= USER_PICK_SCORE &&
+            e.source != AmllTtmlLyricsSource.SOURCE && !e.syncedLyrics.isNullOrEmpty()
 
     /**
-     * Best first: an acceptable candidate with the preferred timing (word or line) beats a
-     * higher-scored candidate in the other format; then score; close-scoring word-timed Kugou
-     * results get the tie-break when word timing is preferred, otherwise the default source.
+     * Cached lyrics from any source other than LRCLIB (NetEase, QQ Music, Kugou, AMLL,
+     * manual) — or a candidate the user picked by hand — are final: reuse the cached
+     * lyrics directly without repeating an online search.
      */
-    private fun sortCandidates(list: List<LyricCandidate>): List<LyricCandidate> {
-        val preferWords = AppSettings.preferWordLyrics.value
-        val words = list.associateWith { hasWordTiming(it) }
-        return list.sortedWith(
-            compareByDescending<LyricCandidate> { it.score >= MIN_ACCEPT_SCORE && words[it] == preferWords }
-                .thenByDescending { it.score }
-                .thenByDescending { c -> preferWords && words[c] == true && c.score >= 60 && c.source == com.example.spotifylyricsproxy.lyrics.kugou.KugouLyricsSource.NAME }
-                .thenByDescending { it.source == DEFAULT_SOURCE }
-        )
-    }
+    private fun isReusableNonLrcCache(e: LyricCacheEntity): Boolean =
+        e.fetchStatus == "success" && e.confidenceScore >= MIN_ACCEPT_SCORE &&
+            !e.syncedLyrics.isNullOrEmpty() &&
+            (e.source != DEFAULT_SOURCE || isUserPick(e))
 
     init {
-        // Enforce the session-only NetEase policy on existing installations too.
-        // This runs once for the shared repository instance. QQ Music is also
-        // memory-only: the offline cache should only ever hold LRCLIB lyrics.
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
-            cacheDao.deleteBySource(NETEASE_SOURCE)
-            cacheDao.deleteBySource(QQ_MUSIC_SOURCE)
+        // Only wipe leftovers when the user explicitly declined caching them. This used to
+        // run unconditionally, so every app start deleted the NetEase/QQ lyrics the user
+        // had agreed to cache. (null = never asked, nothing gets written then anyway.)
+        if (AppSettings.cacheUnofficial.value == false) {
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                memoryOnlySources.forEach { cacheDao.deleteBySource(it) }
+            }
         }
     }
 
@@ -211,6 +187,9 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
 
     private val _currentLine = MutableStateFlow<LrcLine?>(null)
     val currentLine: StateFlow<LrcLine?> = _currentLine.asStateFlow()
+
+    private val _activeLineIndices = MutableStateFlow<Set<Int>>(emptySet())
+    val activeLineIndices: StateFlow<Set<Int>> = _activeLineIndices.asStateFlow()
 
     private val _lyricStatus = MutableStateFlow<LyricStatus>(LyricStatus.Idle)
     val lyricStatus: StateFlow<LyricStatus> = _lyricStatus.asStateFlow()
@@ -235,7 +214,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
     val currentOffsetMs: StateFlow<Long> = _currentOffsetMs.asStateFlow()
 
     /** Bumped on every fetch; a fetch whose generation is no longer current must not publish. */
-    @Volatile private var fetchGeneration = 0L
+    private val fetchGeneration = AtomicLong(0L)
 
     /** Search results fetched ahead for the queued next track: trackId to candidates. */
     @Volatile private var prefetched: Pair<String, List<LyricCandidate>>? = null
@@ -243,9 +222,9 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
     /** Searches the next track's lyrics in advance so they show the moment it starts. */
     suspend fun prefetch(trackId: String, title: String, artist: String, album: String, durationMs: Long) {
         if (title.isEmpty() || artist.isEmpty() || trackId == currentTrackId || prefetched?.first == trackId) return
-        val cached = withContext(Dispatchers.IO) { cacheDao.getByTrackId(trackId) }
+        val cached = findCached(trackId, title, artist, durationMs)
         // These never search online anyway.
-        if (cached?.source == "manual" || cached?.source == AmllTtmlLyricsSource.SOURCE) return
+        if (cached != null && (cached.source == "manual" || isReusableNonLrcCache(cached))) return
         val request = LyricsSearchRequest(trackName = title, artistName = artist, albumName = album, durationMs = durationMs, trackId = trackId)
         val list = runCatching { withContext(Dispatchers.IO) { aggregateSearch(request) } }.getOrElse {
             if (it is CancellationException) throw it
@@ -271,19 +250,23 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         allowOnline: Boolean = true
     ) {
         if (title.isEmpty() || artist.isEmpty()) return
-        val generation = ++fetchGeneration
+        val generation = fetchGeneration.incrementAndGet()
         // A previous track's search may finish after this one started; drop its result.
-        fun stale() = generation != fetchGeneration
+        fun stale() = generation != fetchGeneration.get()
         currentTrackId = trackId
         lastSearchTitle = title
         lastSearchArtist = artist
         lastSearchAlbum = album
         lastSearchDurationMs = durationMs
+        _offsetMs = 0L
+        offsetKey = ""
+        _currentOffsetMs.value = 0L
         _candidates.value = emptyList()
         // Clear previous song's lyrics immediately; show "Searching…" while
         // we check cache and query online sources.
         _parsedLyrics.value = emptyList()
         _currentLine.value = null
+        _activeLineIndices.value = emptySet()
         _lyricStatus.value = LyricStatus.Searching
 
         // Load rejected lyric IDs for blacklist filtering
@@ -296,14 +279,21 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         // Cache is only a fallback when every online source returns nothing.
         // On metered (mobile data), cache-first is still the default.
         var cached: LyricCacheEntity? = null
+        // The cached row, whichever path read it: a source that fails this time round must
+        // not throw away lyrics it supplied before.
+        var priorCache: LyricCacheEntity? = null
         if (!forceOnline) {
-            cached = withContext(Dispatchers.IO) { cacheDao.getByTrackId(trackId) }
+            cached = findCached(trackId, title, artist, durationMs)
+            priorCache = cached
         } else {
             // WiFi still searches online, but show any cached lyrics right away
             // instead of a blank "Searching…" while every source answers.
-            val preview = withContext(Dispatchers.IO) { cacheDao.getByTrackId(trackId) }
+            val preview = findCached(trackId, title, artist, durationMs)
+            priorCache = preview
             if (stale()) return
-            if (preview?.fetchStatus == "success" && preview.confidenceScore >= MIN_ACCEPT_SCORE) {
+            // The user's own pick and cached non-LRC lyrics are final: take the cache path below and don't search.
+            if (preview != null && (preview.source == "manual" || isReusableNonLrcCache(preview))) cached = preview
+            else if (preview?.fetchStatus == "success" && preview.confidenceScore >= MIN_ACCEPT_SCORE) {
                 val lines = preview.syncedLyrics?.let { LrcParser.parse(it) }.orEmpty()
                 if (lines.isNotEmpty()) {
                     _offsetMs = preview.offsetMs
@@ -326,13 +316,15 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             Log.i(TAG, "Cache hit: $title (status=${cached.fetchStatus}, source=${cached.source}, offset=${_offsetMs}ms)")
             updatePlayHistory(cached)
 
-            // Manual lyrics always override: never re-search LRCLIB
-            if (cached.source == "manual") {
+            // Manual lyrics, candidates the user picked, and cached non-LRC lyrics always override: never re-search.
+            // (A fresh search used to replace a picked Kugou version whenever Kugou was slow
+            // or its title didn't match Spotify's, e.g. a Korean title for an English one.)
+            if (cached.source == "manual" || isReusableNonLrcCache(cached)) {
                 cached.syncedLyrics?.let { synced ->
                     val lines = LrcParser.parse(synced)
                     if (lines.isNotEmpty()) {
                         _parsedLyrics.value = lines
-                        _lyricStatus.value = LyricStatus.Synced(100)
+                        _lyricStatus.value = LyricStatus.Synced(cached.confidenceScore.coerceAtLeast(MIN_ACCEPT_SCORE))
                         setSource(cached.source)
                         return
                     }
@@ -394,14 +386,25 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
                 trackId = trackId
             )
 
-            val candidates = prefetched?.takeIf { it.first == trackId }?.second
+            val prefetchedHits = prefetched?.takeIf { it.first == trackId }?.second?.also {
+                prefetched = null
+            }
+            var candidates = prefetchedHits
                 ?: withContext(Dispatchers.IO) { aggregateSearch(request) }
             if (stale()) return
 
             if (candidates.isEmpty()) {
+                Log.i(TAG, "fetchLyrics returned 0 results for '$title $artist', trying title-only")
+                candidates = withContext(Dispatchers.IO) {
+                    aggregateSearch(LyricsSearchRequest(trackName = title, artistName = "", durationMs = durationMs), waitAll = true)
+                }
+                if (stale()) return
+            }
+
+            if (candidates.isEmpty()) {
                 Log.w(TAG, "No lyrics found for: $title - $artist")
                 // Fall back to cache on forceOnline, so WiFi users still see cached lyrics when online fails
-                if (tryFallbackToCache(trackId)) return
+                if (tryFallbackToCache(trackId, title, artist, durationMs)) return
                 if (_parsedLyrics.value.isNotEmpty()) return // cached preview already showing
                 cacheNotfound(trackId, title, artist, album, durationMs)
                 _parsedLyrics.value = emptyList()
@@ -410,13 +413,26 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             }
 
             // Score, filter rejected, sort
-            var scored = candidates.map {
+            // A slow or failed source (Kugou, QQ...) must not demote what it gave us before:
+            // when the cached lyrics' source did not answer this time, let them compete.
+            val keep = priorCache?.takeIf {
+                it.fetchStatus == "success" && it.confidenceScore >= MIN_ACCEPT_SCORE &&
+                    it.source != "manual" && !it.syncedLyrics.isNullOrEmpty() &&
+                    rejectedIds.isEmpty() && candidates.none { c -> c.source == it.source }
+            }
+            val withPrior = if (keep == null) candidates else candidates + LyricCandidate(
+                trackName = keep.title, artistName = keep.artist, albumName = keep.album,
+                durationMs = keep.durationMs, syncedLyrics = keep.syncedLyrics,
+                plainLyrics = keep.plainLyrics, source = keep.source
+            )
+            var scored = withPrior.map {
                 LyricMatcher.score(it, title, artist, album, durationMs)
             }
             // Penalize cover/remix/fan versions so original recordings rank higher.
             // The NetEase cloudsearch/pc endpoint frequently returns covers as top results,
             // and artist matching via contains() can let wrong matches through (e.g., "周杰伦-" vs "周杰伦").
-            scored = adjustForQuality(scored)
+            val preferWords = AppSettings.preferWordLyrics.value
+            scored = LyricRanker.adjustForQuality(scored, preferWords, expectedTitle = title)
             // DEBUG: dump every candidate's score breakdown
             scored.forEach { c ->
                 Log.i(TAG, "Candidate: source=${c.source} title='${c.trackName}' artist='${c.artistName}' score=${c.score} synced=${!c.syncedLyrics.isNullOrEmpty()}")
@@ -424,19 +440,19 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             // Sort so the best match is deterministic: score desc, ties to
             // the default source. filterRejected keeps order, so maxByOrNull
             // below picks the sorted head.
-            scored = sortCandidates(scored)
+            scored = LyricRanker.sortCandidates(scored, preferWords)
             val filtered = LyricMatcher.filterRejected(scored, rejectedIds)
 
             if (filtered.isEmpty()) {
                 Log.w(TAG, "All candidates rejected for: $title - $artist")
                 // Keep the scored list so the user can still manually choose if needed
-                _candidates.value = sortCandidates(scored)
+                _candidates.value = LyricRanker.sortCandidates(scored, preferWords)
                 _parsedLyrics.value = emptyList()
                 _lyricStatus.value = LyricStatus.LowConfidence(0)
                 return
             }
 
-            val best = filtered.first()
+            val best = enrichWithSiblingTranslation(filtered.first(), scored)
             _candidates.value = scored
             Log.i(TAG, "Best match: ${best.trackName} (score: ${best.score})")
             if (best.score < MIN_ACCEPT_SCORE) {
@@ -448,7 +464,8 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
                 return
             }
 
-            // Cache the result
+            // Load source-specific offset before caching so the previous track's offset isn't persisted.
+            setSource(best.source)
             cacheResult(trackId, title, artist, album, durationMs, best)
             if (stale()) return
 
@@ -470,7 +487,6 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
 
             _parsedLyrics.value = lines
             _lyricStatus.value = LyricStatus.Synced(best.score)
-            setSource(best.source)
 
         } catch (e: CancellationException) {
             throw e
@@ -485,25 +501,25 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
     suspend fun selectCandidate(index: Int) {
         val list = _candidates.value
         if (index < 0 || index >= list.size) return
-        val candidate = list[index]
+        val generation = fetchGeneration.incrementAndGet()
+        val trackId = currentTrackId.ifBlank { return }
+        val candidate = enrichWithSiblingTranslation(list[index], list)
         Log.i(TAG, "Manual select: source=${candidate.source} title=${candidate.trackName} score=${candidate.score} hasSynced=${!candidate.syncedLyrics.isNullOrEmpty()}")
 
-        // Clear the previous provider's line before applying the new candidate.
-        // Without this, a plain-only or invalid LRC candidate left the old NetEase
-        // line visible in MediaSession/notification while the playback UI was empty.
         _parsedLyrics.value = emptyList()
         _currentLine.value = null
+        _activeLineIndices.value = emptySet()
         setSource(candidate.source)
 
         cacheResult(
-            trackId = currentTrackId,
-            title = candidate.trackName,
-            artist = candidate.artistName,
-            album = candidate.albumName,
-            durationMs = candidate.durationMs,
-            // The user picked it: trust it regardless of the automatic score.
-            best = candidate.copy(score = 100)
+            trackId = trackId,
+            title = lastSearchTitle.ifBlank { candidate.trackName },
+            artist = lastSearchArtist.ifBlank { candidate.artistName },
+            album = lastSearchAlbum.ifBlank { candidate.albumName },
+            durationMs = lastSearchDurationMs.takeIf { it > 0 } ?: candidate.durationMs,
+            best = candidate.copy(score = USER_PICK_SCORE)
         )
+        if (generation != fetchGeneration.get()) return
 
         val synced = candidate.syncedLyrics
         if (synced.isNullOrEmpty()) {
@@ -530,17 +546,26 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         title: String = "",
         artist: String = "",
         album: String = "",
-        durationMs: Long = 0
+        durationMs: Long = 0,
+        clearRejections: Boolean = true
     ) {
         val t = currentTrackId.ifBlank { return }
-        android.util.Log.i(TAG, "reSearch: trackId=$t lastTitle=$lastSearchTitle lastArtist=$lastSearchArtist")
-        // Clear all rejections for this track — user explicitly asked for a fresh search.
-        withContext(Dispatchers.IO) { rejectedDao.clearForTrack(t) }
-        val rejectedIds = emptySet<String>()
+        val generation = fetchGeneration.incrementAndGet()
+        fun stale() = generation != fetchGeneration.get()
+        android.util.Log.i(TAG, "reSearch: trackId=$t clearRejections=$clearRejections lastTitle=$lastSearchTitle lastArtist=$lastSearchArtist")
+
+        val rejectedIds = if (clearRejections) {
+            withContext(Dispatchers.IO) { rejectedDao.clearForTrack(t) }
+            emptySet()
+        } else {
+            withContext(Dispatchers.IO) { rejectedDao.getRejectedSourceLyricIds(t).toSet() }
+        }
+        if (stale()) return
 
         _lyricStatus.value = LyricStatus.Searching
         try {
             val cached = withContext(Dispatchers.IO) { cacheDao.getByTrackId(t) }
+            if (stale()) return
             val searchTitle = title.ifBlank {
                 cached?.title?.takeIf { it.isNotBlank() } ?: lastSearchTitle.ifBlank { return }
             }
@@ -559,10 +584,8 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
                     trackId = t
                 ), waitAll = true)
             }
+            if (stale()) return
             if (results.isEmpty()) {
-                // Cross-device fallback: the App Remote track info may be stale
-                // when playback is on a Spotify Connect device (tablet). Try
-                // searching with just the title (no artist) to increase recall.
                 Log.i(TAG, "reSearch returned 0 results for '$searchTitle $searchArtist', trying title-only")
                 val titleOnlyResults = withContext(Dispatchers.IO) {
                     aggregateSearch(LyricsSearchRequest(
@@ -570,6 +593,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
                         artistName = ""
                     ), waitAll = true)
                 }
+                if (stale()) return
                 if (titleOnlyResults.isEmpty()) {
                     _lyricStatus.value = LyricStatus.NotFound
                     _candidates.value = emptyList()
@@ -577,45 +601,51 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
                 }
                 results = titleOnlyResults
             }
-            var scored = results.map {
-                LyricMatcher.score(it, searchTitle, searchArtist, searchAlbum, searchDuration)
-            }
-            // Penalize cover/remix/fan versions so original recordings rank higher.
-            scored = adjustForQuality(scored)
-            scored = sortCandidates(scored)
+            val scored = LyricRanker.rank(
+                results, searchTitle, searchArtist, searchAlbum, searchDuration,
+                AppSettings.preferWordLyrics.value
+            )
             val filtered = LyricMatcher.filterRejected(scored, rejectedIds)
 
             _candidates.value = scored
 
-            val best = filtered.firstOrNull()
-            if (best != null && LyricMatcher.isAutoAccept(best.score)) {
+            val best = filtered.firstOrNull()?.let { enrichWithSiblingTranslation(it, scored) }
+            if (best != null && (LyricMatcher.isAutoAccept(best.score) || best.score >= MIN_ACCEPT_SCORE)) {
                 setSource(best.source)
                 cacheResult(t, searchTitle, searchArtist, searchAlbum, searchDuration, best)
+                if (stale()) return
                 val synced = best.syncedLyrics
                 if (!synced.isNullOrEmpty()) {
-                    _parsedLyrics.value = LrcParser.parse(synced, best.translation)
-                    _lyricStatus.value = LyricStatus.Synced(best.score)
-                    Log.i(TAG, "reSearch auto-accepted: ${best.trackName} score=${best.score} lines=${_parsedLyrics.value.size}")
+                    val lines = LrcParser.parse(synced, best.translation)
+                    if (lines.isNotEmpty()) {
+                        _parsedLyrics.value = lines
+                        _currentLine.value = null
+                        _activeLineIndices.value = emptySet()
+                        _lyricStatus.value = LyricStatus.Synced(best.score)
+                    } else {
+                        _parsedLyrics.value = emptyList()
+                        _currentLine.value = null
+                        _activeLineIndices.value = emptySet()
+                        _lyricStatus.value = LyricStatus.ParseError
+                    }
                 } else {
-                    _lyricStatus.value = LyricStatus.PlainOnly
-                }
-            } else if (best != null && best.score >= MIN_ACCEPT_SCORE) {
-                setSource(best.source)
-                val synced = best.syncedLyrics
-                if (!synced.isNullOrEmpty()) {
-                    _parsedLyrics.value = LrcParser.parse(synced, best.translation)
-                    _lyricStatus.value = LyricStatus.Synced(best.score)
-                    Log.i(TAG, "reSearch accepted ${best.trackName} score=${best.score} lines=${_parsedLyrics.value.size}")
-                } else {
+                    _parsedLyrics.value = emptyList()
+                    _currentLine.value = null
+                    _activeLineIndices.value = emptySet()
                     _lyricStatus.value = LyricStatus.PlainOnly
                 }
             } else if (scored.isNotEmpty()) {
                 _parsedLyrics.value = emptyList()
+                _currentLine.value = null
+                _activeLineIndices.value = emptySet()
                 _lyricStatus.value = LyricStatus.LowConfidence(scored.first().score)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            if (stale()) return
             Log.e(TAG, "Re-search failed", e)
-            _lyricStatus.value = LyricStatus.Error(e.message ?: "重新搜索失败")
+            _lyricStatus.value = LyricStatus.Error(e.message ?: "Re-search failed")
         }
     }
 
@@ -630,7 +660,84 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             aggregateSearch(LyricsSearchRequest(title, artist, album, durationMs, t), waitAll = true)
         }
         if (t != currentTrackId) return
-        _candidates.value = sortCandidates(adjustForQuality(results.map { LyricMatcher.score(it, title, artist, album, durationMs) }))
+        _candidates.value = LyricRanker.rank(results, title, artist, album, durationMs, AppSettings.preferWordLyrics.value)
+    }
+
+    /**
+     * Playlist precache for one track: reuses manual/user-picked rows or synced cache entries
+     * matching the word/line preference, otherwise searches in two stages (preferred-format
+     * sources first, stopping early on an AMLL hit), writes the best acceptable match (or keeps
+     * any usable prior cache), and never touches what is on screen. Returns true when synced
+     * lyrics are cached.
+     */
+    suspend fun precacheTrack(trackId: String, title: String, artist: String, durationMs: Long): Boolean {
+        val preferWords = AppSettings.preferWordLyrics.value
+        val existing = withContext(Dispatchers.IO) { cacheDao.getByTrackId(trackId) }
+        if (existing != null && (
+                existing.source == "manual" ||
+                    isUserPick(existing) ||
+                    (existing.fetchStatus == "success" &&
+                        existing.confidenceScore >= MIN_ACCEPT_SCORE &&
+                        cacheMatchesPreference(existing.syncedLyrics, preferWords))
+            )
+        ) {
+            return true
+        }
+        val allowUnofficial = AppSettings.cacheUnofficial.value != false
+        val request = LyricsSearchRequest(trackName = title, artistName = artist, durationMs = durationMs, trackId = trackId)
+        val rejectedIds = withContext(Dispatchers.IO) { rejectedDao.getRejectedSourceLyricIds(trackId).toSet() }
+        fun pickBest(found: List<LyricCandidate>): LyricCandidate? {
+            val keep = existing?.takeIf {
+                it.fetchStatus == "success" && it.confidenceScore >= MIN_ACCEPT_SCORE &&
+                    !it.syncedLyrics.isNullOrEmpty() && rejectedIds.isEmpty() &&
+                    found.none { c -> c.source == it.source }
+            }
+            val withPrior = if (keep == null) found else found + LyricCandidate(
+                trackName = keep.title, artistName = keep.artist, albumName = keep.album,
+                durationMs = keep.durationMs, syncedLyrics = keep.syncedLyrics,
+                plainLyrics = keep.plainLyrics, source = keep.source
+            )
+            val scored = LyricRanker.rank(withPrior, title, artist, "", durationMs, preferWords)
+            return LyricMatcher.filterRejected(scored, rejectedIds).firstOrNull()
+                ?.takeIf { it.score >= MIN_ACCEPT_SCORE && (!it.syncedLyrics.isNullOrEmpty() || !it.plainLyrics.isNullOrEmpty()) }
+                ?.let { enrichWithSiblingTranslation(it, scored) }
+        }
+        val stage1 = withContext(Dispatchers.IO) {
+            aggregateSearch(request, waitAll = true, stopOnAmll = true) {
+                (allowUnofficial || it !in memoryOnlySources) && isStage1PrecacheSource(it, preferWords)
+            }
+        }
+        val stage1Best = pickBest(stage1)
+        val best = if (stage1Best != null && cacheMatchesPreference(stage1Best.syncedLyrics, preferWords)) {
+            stage1Best
+        } else {
+            val stage2 = withContext(Dispatchers.IO) {
+                aggregateSearch(request, waitAll = true, stopOnAmll = true) {
+                    (allowUnofficial || it !in memoryOnlySources) && !isStage1PrecacheSource(it, preferWords)
+                }
+            }
+            if (stage2.isEmpty()) stage1Best else pickBest(stage1 + stage2)
+        }
+        if (best == null && existing?.fetchStatus == "success" && !existing.syncedLyrics.isNullOrEmpty()) {
+            return true
+        }
+        val entity = if (best == null) {
+            LyricCacheEntity(
+                spotifyTrackId = trackId, title = title, artist = artist, durationMs = durationMs,
+                fetchStatus = "not_found", nextRetryAt = System.currentTimeMillis() + RETRY_DELAY_MS
+            )
+        } else {
+            LyricCacheEntity(
+                spotifyTrackId = trackId, title = title, artist = artist, durationMs = durationMs,
+                syncedLyrics = best.syncedLyrics?.let { LrcParser.packWithTranslation(it, best.translation) },
+                plainLyrics = best.plainLyrics,
+                fetchStatus = if (!best.syncedLyrics.isNullOrEmpty()) "success" else "plain_only",
+                confidenceScore = best.score, source = best.source
+            )
+        }
+        withContext(Dispatchers.IO) { cacheDao.upsert(entity) }
+        Log.i(TAG, "Precached: $title source=${best?.source} score=${best?.score} status=${entity.fetchStatus}")
+        return entity.fetchStatus == "success"
     }
 
     /**
@@ -645,12 +752,12 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             loadCandidates(lastSearchTitle, lastSearchArtist, lastSearchAlbum, lastSearchDurationMs)
         }
         if (t != currentTrackId) return
-        val sorted = sortCandidates(_candidates.value)
+        val sorted = LyricRanker.sortCandidates(_candidates.value, AppSettings.preferWordLyrics.value)
         _candidates.value = sorted
         val best = sorted.firstOrNull { it.score >= MIN_ACCEPT_SCORE && !it.syncedLyrics.isNullOrEmpty() } ?: return
         val lines = LrcParser.parse(best.syncedLyrics!!, best.translation)
         if (lines.isEmpty() || lines == _parsedLyrics.value) return
-        Log.i(TAG, "Preference re-pick: source=${best.source} words=${hasWordTiming(best)}")
+        Log.i(TAG, "Preference re-pick: source=${best.source} words=${LyricRanker.hasWordTiming(best)}")
         setSource(best.source)
         cacheResult(t, lastSearchTitle, lastSearchArtist, lastSearchAlbum, lastSearchDurationMs, best)
         if (t != currentTrackId) return
@@ -660,27 +767,30 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
 
     /** Mark the current best match as wrong and blacklist it. */
     suspend fun rejectCurrentMatch(reason: String = "") {
+        val trackId = currentTrackId.ifBlank { return }
         val candidates = _candidates.value
         if (candidates.isEmpty()) return
-        val best = candidates.first()
+        val activeSource = _lyricSource.value
+        val rejected = candidates.firstOrNull { it.source == activeSource } ?: candidates.first()
         val entity = RejectedLyricMatchEntity(
-            spotifyTrackId = currentTrackId,
-            source = best.source,
-            sourceLyricId = best.id.toString(),
-            reason = reason.ifBlank { "用户手动标记为错误" }
+            spotifyTrackId = trackId,
+            source = rejected.source,
+            sourceLyricId = rejected.id.toString(),
+            reason = reason.ifBlank { "User marked wrong" }
         )
         withContext(Dispatchers.IO) {
             rejectedDao.insert(entity)
         }
-        Log.i(TAG, "Rejected match: ${best.trackName} (reason=$reason)")
+        Log.i(TAG, "Rejected match: ${rejected.trackName} (source=${rejected.source}, reason=$reason)")
 
         // Clear current lyrics so user sees empty state
         _parsedLyrics.value = emptyList()
         _currentLine.value = null
+        _activeLineIndices.value = emptySet()
         _lyricStatus.value = LyricStatus.NotFound
 
-        // Re-run scoring with the new rejection
-        reSearch()
+        // Re-run search while keeping the rejection we just recorded!
+        reSearch(clearRejections = false)
     }
 
     /** Track and source the current [_offsetMs] belongs to. */
@@ -729,7 +839,11 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         // Positive offset = lyrics appear later, so we look at an earlier position.
         // The per-song offset stacks on top of the global one from Settings.
         val adjustedPosition = (positionMs - _offsetMs - AppSettings.globalOffsetMs.value).coerceAtLeast(0)
-        val line = LyricSyncEngine.findCurrentLine(lines, adjustedPosition)
+        val active = LyricSyncEngine.findActiveIndices(lines, adjustedPosition)
+        if (active != _activeLineIndices.value) {
+            _activeLineIndices.value = active
+        }
+        val line = LyricSyncEngine.findPrimaryActiveLine(lines, active, adjustedPosition)
         if (line != _currentLine.value) {
             _currentLine.value = line
         }
@@ -739,18 +853,17 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         trackId: String, title: String, artist: String,
         album: String, durationMs: Long, best: LyricCandidate
     ) {
-        // Unofficial sources are session-only unless the user agreed to cache them.
+        // Unofficial sources are cached unless the user explicitly declined caching them.
         if (best.source in memoryOnlySources) {
-            // Asked once in the guide (changeable in Settings); no answer means no.
-            if (AppSettings.cacheUnofficial.value != true) {
+            if (AppSettings.cacheUnofficial.value == false) {
                 Log.i(TAG, "Skipping Room cache for memory-only source=${best.source}")
                 return
             }
         }
 
         val fetchStatus = when {
-            best.syncedLyrics != null -> "success"
-            best.plainLyrics != null -> "plain_only"
+            !best.syncedLyrics.isNullOrEmpty() -> "success"
+            !best.plainLyrics.isNullOrEmpty() -> "plain_only"
             else -> "not_found"
         }
         val entity = LyricCacheEntity(
@@ -759,7 +872,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             artist = artist,
             album = album,
             durationMs = durationMs,
-            syncedLyrics = best.syncedLyrics,
+            syncedLyrics = best.syncedLyrics?.let { LrcParser.packWithTranslation(it, best.translation) },
             plainLyrics = best.plainLyrics,
             fetchStatus = fetchStatus,
             confidenceScore = best.score,
@@ -767,6 +880,32 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             offsetMs = _offsetMs
         )
         withContext(Dispatchers.IO) { cacheDao.upsert(entity) }
+        Log.i(TAG, "Cached: $title source=${best.source} score=${best.score} status=$fetchStatus")
+    }
+
+    /**
+     * When [best] has no shipped translation, borrow one from a high-confidence sibling
+     * candidate (e.g. AMLL/LRCLIB/Kugou lyrics + NetEase/QQ translation) if at least 50%
+     * of lines align by timestamp.
+     */
+    private fun enrichWithSiblingTranslation(
+        best: LyricCandidate,
+        allScored: List<LyricCandidate>
+    ): LyricCandidate {
+        if (!best.translation.isNullOrBlank() || best.syncedLyrics.isNullOrBlank()) return best
+        val parsed = LrcParser.parse(best.syncedLyrics)
+        if (parsed.isEmpty() || parsed.any { it.translation != null }) return best
+        val siblings = allScored
+            .filter { it.score >= 65 && !it.translation.isNullOrBlank() }
+            .sortedByDescending { it.score }
+        for (sibling in siblings) {
+            val trans = sibling.translation ?: continue
+            val merged = LrcParser.mergeTranslation(parsed, trans, minCoverage = 0.5f)
+            if (merged.any { it.translation != null }) {
+                return best.copy(translation = trans)
+            }
+        }
+        return best
     }
 
     private suspend fun cacheNotfound(
@@ -786,20 +925,25 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
     }
 
     private suspend fun updatePlayHistory(cached: LyricCacheEntity) {
+        val now = System.currentTimeMillis()
         withContext(Dispatchers.IO) {
-            cacheDao.upsert(
-                cached.copy(lastPlayedAt = System.currentTimeMillis())
-            )
-            historyDao.upsert(
-                TrackPlayHistoryEntity(
-                    spotifyTrackId = cached.spotifyTrackId,
-                    title = cached.title,
-                    artist = cached.artist,
-                    album = cached.album,
-                    durationMs = cached.durationMs,
-                    lastPlayedAt = System.currentTimeMillis()
+            cacheDao.upsert(cached.copy(lastPlayedAt = now))
+            val existing = historyDao.getByTrackId(cached.spotifyTrackId)
+            if (existing != null) {
+                historyDao.incrementPlayCount(cached.spotifyTrackId, now)
+            } else {
+                historyDao.upsert(
+                    TrackPlayHistoryEntity(
+                        spotifyTrackId = cached.spotifyTrackId,
+                        title = cached.title,
+                        artist = cached.artist,
+                        album = cached.album,
+                        durationMs = cached.durationMs,
+                        firstSeenAt = now,
+                        lastPlayedAt = now
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -815,11 +959,13 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         durationMs: Long = 0,
         lrcText: String
     ) {
+        if (trackId.isBlank()) return
         val lines = LrcParser.parse(lrcText)
         if (lines.isEmpty()) {
             Log.w(TAG, "saveManualLyrics: LRC text produced 0 lines")
             return
         }
+        val generation = fetchGeneration.incrementAndGet()
         val entity = LyricCacheEntity(
             spotifyTrackId = trackId,
             title = title,
@@ -835,16 +981,30 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             offsetMs = 0L
         )
         withContext(Dispatchers.IO) { cacheDao.upsert(entity) }
-        _parsedLyrics.value = lines
-        _lyricStatus.value = LyricStatus.Synced(100)
+        if (generation != fetchGeneration.get()) return
+        if (currentTrackId.isBlank() || currentTrackId == trackId) {
+            currentTrackId = trackId
+            _offsetMs = 0L
+            offsetKey = "$trackId|manual"
+            _currentOffsetMs.value = 0L
+            _lyricSource.value = "manual"
+            _currentLine.value = null
+            _activeLineIndices.value = emptySet()
+            _parsedLyrics.value = lines
+            _lyricStatus.value = LyricStatus.Synced(100)
+        }
         Log.i(TAG, "Manual lyrics saved: $title (${lines.size} lines)")
     }
 
     fun reset() {
+        fetchGeneration.incrementAndGet()
+        prefetched = null
         _parsedLyrics.value = emptyList()
         _currentLine.value = null
+        _activeLineIndices.value = emptySet()
         _lyricStatus.value = LyricStatus.Idle
         _candidates.value = emptyList()
+        _lyricSource.value = ""
         _offsetMs = 0L
         _currentOffsetMs.value = 0L
         currentTrackId = ""
@@ -853,21 +1013,85 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
 
     /** Set status to indicate online search was skipped because of metered connection. */
     fun setMobileDataRestricted(trackId: String = "") {
-        // The previous song's lyrics must not stay on screen under the new track.
-        fetchGeneration++
+        fetchGeneration.incrementAndGet()
         if (trackId.isNotBlank()) currentTrackId = trackId
         _parsedLyrics.value = emptyList()
         _currentLine.value = null
+        _activeLineIndices.value = emptySet()
         _candidates.value = emptyList()
         _lyricStatus.value = LyricStatus.MobileDataRestricted
+    }
+
+    private suspend fun findCached(
+        trackId: String,
+        title: String,
+        artist: String,
+        durationMs: Long
+    ): LyricCacheEntity? = withContext(Dispatchers.IO) {
+        val preferWords = AppSettings.preferWordLyrics.value
+        val byId = cacheDao.getByTrackId(trackId)
+        if (byId != null && (
+                byId.source == "manual" ||
+                    isUserPick(byId) ||
+                    (isReusableNonLrcCache(byId) && cacheMatchesPreference(byId.syncedLyrics, preferWords))
+            )
+        ) {
+            return@withContext byId
+        }
+
+        val trimmedTitle = title.trim()
+        val titleCandidates = if (trimmedTitle.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(
+                trimmedTitle,
+                ChineseConverter.toSimplified(trimmedTitle),
+                ChineseConverter.toTraditional(trimmedTitle)
+            ).filter { it.isNotBlank() }
+                .distinct()
+                .flatMap { cacheDao.getByTitle(it) }
+        }
+
+        val combined = (listOfNotNull(byId) + titleCandidates)
+            .distinctBy { it.spotifyTrackId }
+            .filter {
+                it.spotifyTrackId == trackId ||
+                    cacheMatchesTrack(it.title, it.artist, it.durationMs, title, artist, durationMs)
+            }
+
+        val hit = combined
+            .sortedWith(
+                compareByDescending<LyricCacheEntity> { it.fetchStatus == "success" && !it.syncedLyrics.isNullOrEmpty() }
+                    .thenByDescending { it.source == "manual" || isUserPick(it) }
+                    .thenByDescending { cacheMatchesPreference(it.syncedLyrics, preferWords) }
+                    .thenByDescending { isReusableNonLrcCache(it) }
+                    .thenByDescending { it.confidenceScore }
+            )
+            .firstOrNull()
+            ?: return@withContext null
+
+        if (hit.spotifyTrackId != trackId) {
+            Log.i(TAG, "Cache title fallback hit: ${hit.spotifyTrackId} -> $trackId (source=${hit.source})")
+            if (isSpotifyTrackId(trackId) && hit.fetchStatus == "success") {
+                val copy = hit.copy(spotifyTrackId = trackId)
+                cacheDao.upsert(copy)
+                return@withContext copy
+            }
+        }
+        hit
     }
 
     /**
      * Try to load cached lyrics for [trackId]. Returns true if cache was found and applied.
      * Used as fallback when [forceOnline] search returns nothing.
      */
-    private suspend fun tryFallbackToCache(trackId: String): Boolean {
-        val cached = withContext(Dispatchers.IO) { cacheDao.getByTrackId(trackId) }
+    private suspend fun tryFallbackToCache(
+        trackId: String,
+        title: String,
+        artist: String,
+        durationMs: Long
+    ): Boolean {
+        val cached = findCached(trackId, title, artist, durationMs)
         if (cached == null) {
             Log.d(TAG, "tryFallbackToCache: no cache entry for $trackId")
             return false
@@ -905,3 +1129,13 @@ sealed class LyricStatus {
     data class Error(val message: String) : LyricStatus()
     data object MobileDataRestricted : LyricStatus()
 }
+
+internal fun cacheMatchesPreference(synced: String?, preferWords: Boolean): Boolean {
+    if (synced.isNullOrEmpty()) return false
+    val lines = LrcParser.parse(synced)
+    if (lines.isEmpty()) return false
+    return lines.any { it.words.isNotEmpty() } == preferWords
+}
+
+internal fun isStage1PrecacheSource(source: String, preferWords: Boolean): Boolean =
+    if (preferWords) source != "lrclib" else source == "lrclib" || source == "netease"

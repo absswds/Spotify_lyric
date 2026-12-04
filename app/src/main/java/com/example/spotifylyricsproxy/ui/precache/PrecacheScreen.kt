@@ -1,50 +1,54 @@
 package com.example.spotifylyricsproxy.ui.precache
 
-import androidx.compose.material3.IconButton
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import android.app.Activity
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowForward
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +58,12 @@ import androidx.compose.ui.unit.dp
 import com.example.spotifylyricsproxy.R
 import com.example.spotifylyricsproxy.database.entity.PlaylistCacheJobEntity
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyPlaylistItem
+import com.example.spotifylyricsproxy.ui.common.AppTopBar
+import com.example.spotifylyricsproxy.ui.common.CircularWavyProgressIndicator
+import com.example.spotifylyricsproxy.ui.common.LinearWavyProgressIndicator
+import com.example.spotifylyricsproxy.ui.common.findComponentActivity
+import com.example.spotifylyricsproxy.ui.theme.AppTheme
+import com.example.spotifylyricsproxy.ui.theme.tabular
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,8 +75,9 @@ fun PrecacheScreen(viewModel: PrecacheViewModel, onBack: () -> Unit = {}) {
     val progressMap by viewModel.progressMap.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
     val currentUserId by viewModel.currentUserId.collectAsState()
-    val activity = LocalContext.current as Activity
-    val snackbarHostState = androidx.compose.runtime.remember { androidx.compose.material3.SnackbarHostState() }
+    val activity = LocalContext.current.findComponentActivity()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     LaunchedEffect(toastMessage) {
         toastMessage?.let {
@@ -76,31 +87,28 @@ fun PrecacheScreen(viewModel: PrecacheViewModel, onBack: () -> Unit = {}) {
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.precache_screen_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.correction_back))
-                    }
-                }
+            AppTopBar(
+                title = stringResource(R.string.precache_screen_title),
+                onBack = onBack,
+                scrollBehavior = scrollBehavior
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.surface
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
         ) {
             if (!isAuthorized) {
-                // Auth section
                 AuthSection(
-                    onLogin = { viewModel.authorize(activity) }
+                    onLogin = { activity?.let { viewModel.authorize(it) } }
                 )
             } else {
-                // User is authorized - show playlists
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -113,35 +121,33 @@ fun PrecacheScreen(viewModel: PrecacheViewModel, onBack: () -> Unit = {}) {
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Button(
-                        onClick = { viewModel.logout() },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.Transparent,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    TextButton(onClick = { viewModel.logout() }) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
                         )
-                    ) {
-                        Icon(Icons.Filled.Home, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.precache_logout), style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.precache_logout))
                     }
                 }
 
-                androidx.compose.foundation.layout.Box(
-                    modifier = Modifier.weight(1f)
-                ) {
+                Box(modifier = Modifier.weight(1f)) {
                     if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.align(Alignment.Center)
+                        LinearWavyProgressIndicator(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .width(160.dp)
                         )
                     } else if (playlists.isEmpty()) {
                         EmptyPlaylistsState(onRefresh = { viewModel.loadPlaylists() })
                     } else {
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(playlists) { playlist ->
+                            items(playlists, key = { it.id }) { playlist ->
                                 PlaylistCard(
                                     playlist = playlist,
                                     job = cachedJobs.find { it.playlistId == playlist.id },
@@ -170,13 +176,13 @@ private fun AuthSection(onLogin: () -> Unit) {
         Box(
             modifier = Modifier
                 .size(80.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Filled.ArrowForward,
+                imageVector = Icons.Rounded.QueueMusic,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.size(36.dp)
             )
         }
@@ -233,12 +239,10 @@ private fun PlaylistCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -248,18 +252,18 @@ private fun PlaylistCard(
                 Box(
                     modifier = Modifier
                         .size(56.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isRunning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            strokeWidth = 3.dp
+                        CircularWavyProgressIndicator(
+                            modifier = Modifier.size(26.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            strokeWidth = 2.8.dp
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Filled.PlayArrow,
+                            imageVector = Icons.Rounded.QueueMusic,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -292,32 +296,40 @@ private fun PlaylistCard(
                     }
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = onPrecache,
-                    enabled = canPrecache && !isRunning
-                ) {
-                    if (isRunning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text(if (hasFinishedJob) stringResource(R.string.precache_retry) else stringResource(R.string.precache_cache_button))
+                if (hasFinishedJob && !isRunning) {
+                    FilledTonalButton(
+                        onClick = onPrecache,
+                        enabled = canPrecache
+                    ) {
+                        Text(stringResource(R.string.precache_retry))
+                    }
+                } else {
+                    Button(
+                        onClick = onPrecache,
+                        enabled = canPrecache && !isRunning
+                    ) {
+                        if (isRunning) {
+                            CircularWavyProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = LocalContentColor.current,
+                                strokeWidth = 2.2.dp
+                            )
+                        } else {
+                            Text(stringResource(R.string.precache_cache_button))
+                        }
                     }
                 }
             }
 
-            // Progress bar during caching
             if (isRunning && progress!!.totalTracks > 0) {
-                androidx.compose.material3.LinearProgressIndicator(
-                    progress = { (progress.cachedTracks + progress.failedTracks + progress.notFoundTracks).toFloat() / progress.totalTracks },
+                val p = ((progress.cachedTracks + progress.failedTracks + progress.notFoundTracks).toFloat() /
+                    progress.totalTracks.coerceAtLeast(1)).coerceIn(0f, 1f)
+                LinearWavyProgressIndicator(
+                    progress = { p },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .padding(bottom = 12.dp),
-                    color = Color(0xFF34C759),
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        .padding(bottom = 12.dp)
                 )
             }
         }
@@ -326,50 +338,49 @@ private fun PlaylistCard(
 
 @Composable
 private fun PrecacheProgressRow(job: PlaylistCacheJobEntity) {
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    val extended = AppTheme.extendedColors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            imageVector = Icons.Rounded.CheckCircle,
+            contentDescription = null,
+            tint = extended.success,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = "${job.cachedTracks}",
+            style = MaterialTheme.typography.bodySmall.tabular(),
+            color = extended.success
+        )
+        if (job.notFoundTracks > 0) {
+            Spacer(modifier = Modifier.width(12.dp))
             Icon(
-                imageVector = Icons.Filled.CheckCircle,
+                imageVector = Icons.Rounded.SearchOff,
                 contentDescription = null,
-                tint = Color(0xFF34C759),
+                tint = extended.warning,
                 modifier = Modifier.size(14.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
-                text = "${job.cachedTracks}",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF34C759)
+                text = "${job.notFoundTracks}",
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = extended.warning
             )
+        }
+        if (job.failedTracks > 0) {
             Spacer(modifier = Modifier.width(12.dp))
-            if (job.notFoundTracks > 0) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = Color(0xFFFF9500),
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "${job.notFoundTracks}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFFF9500)
-                )
-            }
-            if (job.failedTracks > 0) {
-                Spacer(modifier = Modifier.width(12.dp))
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    tint = Color(0xFFFF3B30),
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "${job.failedTracks}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFFF3B30)
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "${job.failedTracks}",
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = MaterialTheme.colorScheme.error
+            )
         }
     }
 }

@@ -21,8 +21,8 @@ android {
         applicationId = "com.example.spotifylyricsproxy"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.1"
+        versionCode = 4
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -71,6 +71,9 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -100,6 +103,8 @@ dependencies {
     debugImplementation(libs.androidx.ui.tooling)
 
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
+    testImplementation(libs.icu4j)
     androidTestImplementation(libs.androidx.junit.ext)
     androidTestImplementation(libs.androidx.espresso.core)
 }
@@ -107,4 +112,10 @@ dependencies {
 // LocaleStringsTest reads the strings.xml files directly: rerun it when they change.
 tasks.withType<Test>().configureEach {
     inputs.dir("src/main/res").withPathSensitivity(PathSensitivity.RELATIVE)
+    listOf("lyricsEval.input", "lyricsEval.out", "lyricsEval.limit", "lyricsEval.mode").forEach { key ->
+        project.findProperty(key)?.let { systemProperty(key, it.toString()) }
+    }
+    if (project.findProperty("lyricsEval.input") != null) {
+        outputs.upToDateWhen { false }
+    }
 }

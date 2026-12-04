@@ -107,9 +107,6 @@
     <string name="lyric_settings_dim_medium">中</string>
     <string name="lyric_settings_dim_high">高</string>
     <string name="lyric_settings_cover_size">封面大小</string>
-    <string name="lyric_settings_cover_small">小</string>
-    <string name="lyric_settings_cover_medium">中</string>
-    <string name="lyric_settings_cover_large">大</string>
     <string name="lyric_settings_align_center">居中</string>
     <string name="lyric_settings_align_left">靠左</string>
     <string name="lyric_settings_done">完成</string>
@@ -123,15 +120,17 @@
     <!-- Settings Screen -->
     <string name="settings_title">設定</string>
     <string name="settings_group_theme">主題</string>
-    <string name="settings_theme_desc">選擇 App 的主題模式，影響所有頁面。</string>
+    <string name="settings_theme_desc">切換淺色、深色或跟隨系統</string>
     <string name="settings_theme_system">跟隨系統</string>
     <string name="settings_theme_system_desc">根據系統設定自動切換</string>
     <string name="settings_theme_light">淺色</string>
     <string name="settings_theme_light_desc">始終使用淺色模式</string>
     <string name="settings_theme_dark">深色</string>
     <string name="settings_theme_dark_desc">始終使用深色模式</string>
+    <string name="settings_dynamic_color">動態取色</string>
+    <string name="settings_dynamic_color_desc">跟隨系統桌布產生 Material You 配色</string>
     <string name="settings_group_language">語言</string>
-    <string name="settings_language_desc">選擇 App 顯示語言</string>
+    <string name="settings_language_desc">切換應用程式介面顯示語言</string>
     <string name="settings_language_system">跟隨系統</string>
     <string name="settings_language_zh">中文</string>
     <string name="settings_language_tw">繁體中文</string>
@@ -142,7 +141,7 @@
     <string name="settings_global_offset">全域歌詞偏移</string>
     <string name="settings_group_permission">權限</string>
     <string name="settings_notification_permission">通知權限</string>
-    <string name="settings_notification_granted">已授權</string>
+    <string name="settings_notification_granted">已開啟通知列歌詞與媒體控制</string>
     <string name="settings_notification_denied">未授權，點選申請</string>
     <string name="settings_notification_legacy">Android 12 及以下無需額外申請</string>
     <string name="settings_group_storage">緩存儲存</string>
@@ -169,6 +168,7 @@
     <string name="cache_filter_synced">已同步</string>
     <string name="cache_filter_plain">純文字</string>
     <string name="cache_filter_not_found">未找到</string>
+    <string name="cache_filter_source_all">全部來源</string>
     <string name="cache_search_placeholder">搜尋已緩存的曲目</string>
     <string name="cache_empty_all">暫無緩存曲目</string>
     <string name="cache_empty_synced">暫無已同步的歌詞緩存</string>
@@ -230,6 +230,8 @@
     <string name="correction_no_offset">無偏移</string>
     <string name="correction_advance_label">提前（歌詞來得太晚時使用）</string>
     <string name="correction_delay_label">推遲（歌詞來得太早時使用）</string>
+    <string name="correction_advance_short">← 提前</string>
+    <string name="correction_delay_short">推遲 →</string>
     <string name="correction_actions_title">操作</string>
     <string name="correction_research">重新搜尋歌詞</string>
     <string name="correction_mark_wrong">標記為錯誤歌曲</string>
@@ -310,11 +312,11 @@
     <string name="mobile_data_restricted_short">行動數據已限制</string>
 
     <!-- Lyric source labels -->
-    <string name="lyric_source_cache">💾 緩存</string>
-    <string name="lyric_source_lrclib">🌐 LRCLIB</string>
-    <string name="lyric_source_netease">🎵 網易雲</string>
-    <string name="lyric_source_qqmusic">🎵 QQ音樂</string>
-    <string name="lyric_source_manual">📝 手動匯入</string>
+    <string name="lyric_source_cache">緩存</string>
+    <string name="lyric_source_lrclib">LRCLIB</string>
+    <string name="lyric_source_netease">網易雲</string>
+    <string name="lyric_source_qqmusic">QQ 音樂</string>
+    <string name="lyric_source_manual">手動匯入</string>
 
     <!-- Mobile data settings -->
     <string name="mobile_data_search_section">行動數據搜尋</string>
@@ -342,12 +344,12 @@
     <string name="menu_group_lyrics">歌詞</string>
     <string name="menu_group_library">曲庫</string>
     <string name="menu_research_desc">換來源 · 選候選歌詞</string>
-    <string name="menu_offset_title">這首歌的時間</string>
-    <string name="menu_offset_desc">歌詞太早按 +，太晚按 −</string>
-    <string name="menu_display_desc">字級 · 粗細 · 簡繁 · 翻譯語言</string>
-    <string name="menu_playlists_desc">從你的 Spotify 播放清單播放</string>
-    <string name="menu_precache_desc">提前下載整個播放清單的歌詞</string>
-    <string name="menu_cache_desc">查看已儲存的歌詞</string>
+    <string name="menu_offset_title">歌詞偏移</string>
+    <string name="menu_offset_desc">太早 + / 太晚 −</string>
+    <string name="menu_display_desc">字級 · 行距 · 暗度 · 封面</string>
+    <string name="menu_playlists_desc">瀏覽並播放 Spotify 播放清單</string>
+    <string name="menu_precache_desc">批次快取播放清單歌詞離線看</string>
+    <string name="menu_cache_desc">查看已快取的歌詞紀錄</string>
     <string name="menu_settings_desc">主題 · 語言 · 網路 · 通知</string>
     <string name="translation_off">關閉翻譯</string>
     <string name="translation_same_language">歌詞已經是這個語言，無需翻譯</string>
@@ -385,7 +387,7 @@
     <string name="cache_consent_allow">同意快取</string>
     <string name="cache_consent_deny">僅本次顯示</string>
     <string name="settings_cache_unofficial">快取非官方來源歌詞</string>
-    <string name="settings_cache_unofficial_desc">網易雲、QQ 音樂、酷狗的歌詞儲存到本機以便離線顯示；僅供個人使用</string>
+    <string name="settings_cache_unofficial_desc">儲存非官方來源歌詞到本機以便離線查看（僅個人使用）</string>
     <string-array name="onboarding_demo_lines">
         <item>♪ 歌詞跟著歌曲即時走</item>
         <item>鎖定畫面、通知、流體雲都看得到</item>
@@ -411,6 +413,7 @@
     <string name="match_very_close">非常接近</string>
     <string name="match_close">比較接近</string>
     <string name="match_possible">可能是這首</string>
+    <string name="match_weak">不太確定，請核對</string>
     <string name="tour_menu_quick_title">快捷開關</string>
     <string name="tour_menu_quick_desc">對齊方式、模糊效果，以及逐字高亮（歌詞有逐字時間時才出現）。</string>
     <string name="tour_menu_research_title">重新搜尋歌詞</string>
@@ -425,25 +428,26 @@
     <string name="tour_menu_settings_desc">主題、語言、網路、繁簡、快取和權限都在這裡；也可以再看一次這個介紹。</string>
     <string name="onboarding_perm_spotify">登入 Spotify</string>
     <string name="onboarding_perm_spotify_desc">授權讀取你的歌單與播放狀態：在電腦、平板等其他裝置播放時也能同步歌詞。唯讀，不會變更你的帳號。授權大約每小時過期一次，之後開啟應用程式時會自動續期，可能會閃一下 Spotify 的載入頁，屬正常現象。如果下載的是作者打包的 APK：Spotify 只允許作者的應用程式授權給最多 5 個帳號，授權失敗時播放清單和其他裝置同步無法使用，歌詞等其他功能不受影響；想使用全部功能可以依 README 自行建置。有需要也可以透過作者 GitHub 主頁上的信箱聯絡作者。</string>
+    <string name="settings_spotify_auth_desc">授權讀取播放清單與其他裝置播放狀態，不會更動帳號</string>
     <string name="playback_next_up">下一首：%1$s</string>
-    <string name="lyric_source_kugou">🎵 酷狗</string>
+    <string name="lyric_source_kugou">酷狗</string>
     <string name="unofficial_consent_title">關於歌詞來源</string>
     <string name="unofficial_consent_message">除了 LRCLIB 和 AMLL 這兩個公開來源，本應用還會從網易雲音樂、QQ 音樂、酷狗查找歌詞（逐字歌詞大多來自這裡）。這些平台沒有公開的歌詞介面，本應用直接在你的手機上請求，和許多開源歌詞工具的做法一樣。\n\n繼續使用即表示你只是正常地個人聽歌、看歌詞，不會把歌詞拿去分享、匯出、發布或商用。歌詞版權歸原權利人所有。因使用這些來源產生的任何問題由使用者自行承擔，與開發者無關。\n\n不想用的話，可以在下面關掉，之後也能在設定裡改。</string>
     <string name="unofficial_consent_allow">使用網易雲 / QQ 音樂 / 酷狗</string>
     <string name="settings_use_unofficial">使用非官方歌詞來源</string>
-    <string name="settings_use_unofficial_desc">網易雲、QQ 音樂、酷狗；僅供個人使用，風險自負。關閉後只用 LRCLIB 和 AMLL</string>
+    <string name="settings_use_unofficial_desc">啟用網易雲、QQ、酷狗來源（僅個人使用）；關閉僅用 LRCLIB / AMLL</string>
     <string name="copyright_gate_title">版權提示</string>
     <string name="copyright_gate_message">歌詞的版權歸原權利人所有。這裡的歌詞只用於你在本機上的個人欣賞，不得分享、匯出、公開發布或商用。繼續即表示你了解並同意。</string>
     <string name="copyright_gate_ok">了解並繼續</string>
     <string name="copyright_gate_back">返回</string>
     <string name="settings_follow_other_devices">跟隨並控制其他裝置</string>
-    <string name="settings_follow_other_devices_desc">開啟：其他 Spotify 裝置（電腦、平板等）播放時，歌詞和控制按鈕跟著它走。關閉：只跟隨這支手機</string>
+    <string name="settings_follow_other_devices_desc">在電腦、平板等裝置播放時同步歌詞與控制</string>
     <string name="lyric_mode_title">逐字還是逐行？</string>
     <string name="lyric_mode_desc">逐字歌詞會一個字一個字亮起，但時間軸來自各平台，有時會對不上。逐行歌詞時間一般更準。找歌詞時會優先選你選的那種。</string>
     <string name="lyric_mode_word">優先逐字歌詞</string>
     <string name="lyric_mode_line">優先逐行歌詞（時間更準）</string>
     <string name="settings_prefer_word">優先逐字歌詞</string>
-    <string name="settings_prefer_word_desc">關閉後優先選逐行歌詞，時間一般更準。正在播放的歌也會馬上重新挑選</string>
+    <string name="settings_prefer_word_desc">關閉則優先選逐行歌詞（時間更準），修改後立即生效</string>
     <!-- "|" separates the words the demo lights up one by one; not real lyrics. -->
     <string name="lyric_mode_demo_1">風|輕輕|吹過|窗外的|樹梢</string>
     <string name="lyric_mode_demo_2">我們|一起|唱著|這首歌</string>
