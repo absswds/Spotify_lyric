@@ -113,7 +113,7 @@ object LyricMatcher {
     internal fun cleanTitle(title: String): String {
         return title
             .replace(Regex("""[-–—]\s*(Remastered|Live|Acoustic|Explicit|Radio Edit|Instrumental|Deluxe Edition|Bonus Track|feat\..*|ft\..*|\(.*?\)|(?:(?!\s[-–—]\s).)*\bRemix\s*$)""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""\((Remastered|Live|Acoustic|Explicit|Radio Edit|Instrumental|feat\.[^)]*|ft\.[^)]*|[^)]*Remix\s*)\)""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\((Remastered|Live|Acoustic|Explicit|Radio Edit|Instrumental|feat\.[^)]*|ft\.[^)]*|with\s[^)]*|[^)]*Remix\s*)\)""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s{2,}"""), " ")
             .trim()
             .lowercase()

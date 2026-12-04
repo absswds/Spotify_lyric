@@ -1,10 +1,32 @@
 package com.example.spotifylyricsproxy.lyrics
 
+import com.example.spotifylyricsproxy.core.ChineseConverter
+import com.ibm.icu.text.Transliterator
+import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class CacheLookupTest {
+
+    private val icuLock = Any()
+    private val toTraditional by lazy { Transliterator.getInstance("Simplified-Traditional") }
+    private val toSimplified by lazy { Transliterator.getInstance("Traditional-Simplified") }
+
+    @Before
+    fun setUp() {
+        ChineseConverter.jvmOverride = { text, traditional ->
+            synchronized(icuLock) {
+                if (traditional) toTraditional.transliterate(text) else toSimplified.transliterate(text)
+            }
+        }
+    }
+
+    @After
+    fun tearDown() {
+        ChineseConverter.jvmOverride = null
+    }
 
     @Test
     fun `isSpotifyTrackId accepts 22-char alphanumeric ids and rejects others`() {
@@ -187,6 +209,20 @@ class CacheLookupTest {
                 title = "Song",
                 artist = "Jay Chou",
                 durationMs = 200_000L
+            )
+        )
+    }
+
+    @Test
+    fun `cacheMatchesTrack matches Simplified and Traditional Chinese titles and artists`() {
+        assertTrue(
+            cacheMatchesTrack(
+                entityTitle = "最佳损友",
+                entityArtist = "陈奕迅",
+                entityDurationMs = 234_000L,
+                title = "最佳損友",
+                artist = "陳奕迅",
+                durationMs = 234_000L
             )
         )
     }

@@ -1,7 +1,6 @@
 package com.example.spotifylyricsproxy.ui.playlist
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,27 +26,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -56,6 +56,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -66,6 +68,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.spotifylyricsproxy.R
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyPlaylistItem
+import com.example.spotifylyricsproxy.ui.common.AppTopBar
+import com.example.spotifylyricsproxy.ui.common.LinearWavyProgressIndicator
+import com.example.spotifylyricsproxy.ui.theme.tabular
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,6 +87,7 @@ fun PlaylistScreen(
     val error by viewModel.error.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val trackProgress by viewModel.trackProgress.collectAsState()
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     val filteredTracks = remember(tracks, searchQuery) {
         if (searchQuery.isBlank()) tracks
@@ -105,20 +111,16 @@ fun PlaylistScreen(
     }
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.playback_playlist_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.correction_back)
-                        )
-                    }
-                }
+            AppTopBar(
+                title = stringResource(R.string.playback_playlist_title),
+                onBack = onBack,
+                scrollBehavior = scrollBehavior,
+                useMedium = false
             )
         },
-        containerColor = MaterialTheme.colorScheme.background
+        containerColor = MaterialTheme.colorScheme.surface
     ) { padding ->
         BoxWithConstraints(
             modifier = Modifier
@@ -220,19 +222,21 @@ private fun SearchField(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
         placeholder = { Text(stringResource(R.string.playlist_search_placeholder)) },
-        leadingIcon = { Icon(Icons.Filled.Search, null) },
+        leadingIcon = { Icon(Icons.Rounded.Search, null) },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = onClear) {
-                    Icon(Icons.Filled.Clear, stringResource(R.string.generic_cancel))
+                    Icon(Icons.Rounded.Clear, stringResource(R.string.generic_cancel))
                 }
             }
         },
         singleLine = true,
-        shape = RoundedCornerShape(12.dp),
+        shape = CircleShape,
         colors = OutlinedTextFieldDefaults.colors(
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedBorderColor = Color.Transparent,
+            focusedBorderColor = MaterialTheme.colorScheme.primary
         )
     )
 }
@@ -247,7 +251,7 @@ private fun TracksLoadingBanner(
     if (trackProgress != null) {
         val (loaded, total) = trackProgress
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            LinearProgressIndicator(
+            LinearWavyProgressIndicator(
                 progress = { (loaded.toFloat() / total.coerceAtLeast(1)).coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -259,12 +263,9 @@ private fun TracksLoadingBanner(
             )
         }
     } else if (loadingTracks) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = stringResource(R.string.playlist_loading_tracks),
                 style = MaterialTheme.typography.bodySmall,
@@ -289,7 +290,7 @@ private fun PlaylistTracksBody(
         LazyColumn(
             modifier = modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (filteredTracks.isEmpty()) {
                 item {
@@ -313,7 +314,7 @@ private fun PlaylistTracksBody(
         LazyColumn(
             modifier = modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (tracks.isEmpty() && !loadingTracks) {
                 item {
@@ -357,15 +358,12 @@ private fun PlaylistSidebar(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                text = if (isLoading) stringResource(R.string.playlist_refresh_loading) else stringResource(R.string.playlist_cd_refresh),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (isLoading) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = !isLoading) { onRefresh() }
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            )
+            IconButton(onClick = onRefresh, enabled = !isLoading) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = stringResource(R.string.playlist_cd_refresh)
+                )
+            }
         }
 
         if (error != null && playlists.isEmpty()) {
@@ -378,13 +376,13 @@ private fun PlaylistSidebar(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         Spacer(modifier = Modifier.height(8.dp))
 
         if (playlists.isEmpty() && isLoading) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.padding(8.dp)) {
+                LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = stringResource(R.string.playlist_loading),
                     style = MaterialTheme.typography.bodySmall,
@@ -400,10 +398,10 @@ private fun PlaylistSidebar(
                     val selected = selectedPlaylist?.id == playlist.id
                     Surface(
                         onClick = { onSelectPlaylist(playlist) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                        shape = MaterialTheme.shapes.large,
+                        color = if (selected) MaterialTheme.colorScheme.secondaryContainer
                         else MaterialTheme.colorScheme.surfaceContainerLow,
-                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                        contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
                         else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -418,7 +416,7 @@ private fun PlaylistSidebar(
                             Text(
                                 text = stringResource(R.string.precache_tracks_count, playlist.tracks.total),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                                color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
                                 else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -438,7 +436,7 @@ private fun PlaylistCarousel(
     onSelectPlaylist: (SpotifyPlaylistItem) -> Unit,
     onRefresh: () -> Unit
 ) {
-    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -449,14 +447,11 @@ private fun PlaylistCarousel(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                text = if (isLoading) stringResource(R.string.playlist_refresh_loading) else stringResource(R.string.playlist_cd_refresh),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (isLoading) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .clickable(enabled = !isLoading) { onRefresh() }
-                    .padding(8.dp)
-            )
+            TextButton(onClick = onRefresh, enabled = !isLoading) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(if (isLoading) stringResource(R.string.playlist_refresh_loading) else stringResource(R.string.playlist_cd_refresh))
+            }
         }
 
         if (error != null && playlists.isEmpty()) {
@@ -468,13 +463,11 @@ private fun PlaylistCarousel(
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
         if (playlists.isEmpty()) {
             if (isLoading) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = stringResource(R.string.playlist_loading),
                         style = MaterialTheme.typography.bodySmall,
@@ -487,25 +480,24 @@ private fun PlaylistCarousel(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 playlists.forEach { playlist ->
                     val selected = selectedPlaylist?.id == playlist.id
-                    Surface(
+                    FilterChip(
+                        selected = selected,
                         onClick = { onSelectPlaylist(playlist) },
-                        shape = RoundedCornerShape(18.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                    ) {
-                        Text(
-                            text = playlist.name,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                        label = {
+                            Text(
+                                text = playlist.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = if (selected) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                        } else null
+                    )
                 }
             }
         }
@@ -521,8 +513,8 @@ private fun TrackRow(
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
         Row(
             modifier = Modifier
@@ -533,8 +525,8 @@ private fun TrackRow(
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                    .clip(MaterialTheme.shapes.small)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center
             ) {
                 if (track.imageUrl != null) {
@@ -550,7 +542,7 @@ private fun TrackRow(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Filled.PlayArrow,
+                        imageVector = Icons.Rounded.MusicNote,
                         contentDescription = stringResource(R.string.playback_cd_play),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp)
@@ -577,7 +569,7 @@ private fun TrackRow(
             Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = formatMs(track.durationMs),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.tabular(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

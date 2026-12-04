@@ -124,4 +124,30 @@ class LrcParserTest {
         assertEquals("Hello world", result[0].text)
         assertEquals("你好世界", result[0].translation)
     }
+
+    @Test
+    fun `packWithTranslation round-trips LRC and YRC and filters placeholder slashes`() {
+        val yrc = "[1000,2000](1000,1000,0)Hello (2000,1000,0)world\n[4000,2000](4000,2000,0)Goodbye"
+        val tlyric = "[00:01.00]你好世界\n[00:04.00]//"
+        val packed = LrcParser.packWithTranslation(yrc, tlyric)
+        val parsed = LrcParser.parse(packed)
+        assertEquals(2, parsed.size)
+        assertEquals("你好世界", parsed[0].translation)
+        assertEquals(null, parsed[1].translation)
+        assertEquals(packed, LrcParser.packWithTranslation(packed, tlyric))
+    }
+
+    @Test
+    fun `mergeTranslation enforces minCoverage threshold`() {
+        val lrc = "[00:10.00]Line 1\n[00:20.00]Line 2\n[00:30.00]Line 3\n[00:40.00]Line 4"
+        val lines = LrcParser.parse(lrc)
+        val partialTrans = "[00:10.00]第一行"
+        val rejected = LrcParser.mergeTranslation(lines, partialTrans, minCoverage = 0.5f)
+        assertTrue(rejected.all { it.translation == null })
+
+        val fullTrans = "[00:10.00]第一行\n[00:20.00]第二行"
+        val accepted = LrcParser.mergeTranslation(lines, fullTrans, minCoverage = 0.5f)
+        assertEquals("第一行", accepted[0].translation)
+        assertEquals("第二行", accepted[1].translation)
+    }
 }

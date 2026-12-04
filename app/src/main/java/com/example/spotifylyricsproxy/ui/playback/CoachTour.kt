@@ -31,7 +31,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import com.example.spotifylyricsproxy.ui.theme.tabular
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,8 +117,6 @@ private val STEPS = listOf(
     CoachStep("menu_settings", R.string.tour_menu_settings_title, R.string.tour_menu_settings_desc, inMenu = true)
 )
 
-private val TourAccent = Color(0xFF1ED760)
-
 /**
  * One-time tour after the first-launch guide: dims the player, cuts a spotlight
  * around one control at a time and explains it. The spotlight glides between
@@ -185,6 +188,7 @@ fun CoachTour(menuOpen: Boolean, onOpenMenu: () -> Unit, onDone: () -> Unit) {
         .animateFloat(0f, 1f, infiniteRepeatable(tween(1400), RepeatMode.Restart), label = "pulse")
     val next: () -> Unit = { index++ }
     val overlayInteraction = remember { MutableInteractionSource() }
+    val pulseColor = MaterialTheme.colorScheme.primary
 
     BoxWithConstraints(
         modifier = Modifier
@@ -205,7 +209,7 @@ fun CoachTour(menuOpen: Boolean, onOpenMenu: () -> Unit, onDone: () -> Unit) {
                 )
                 val grow = pulse * 10.dp.toPx()
                 drawRoundRect(
-                    TourAccent.copy(alpha = 0.6f * (1f - pulse)),
+                    pulseColor.copy(alpha = 0.65f * (1f - pulse)),
                     Offset(left - grow, top - grow),
                     Size((right - left + grow * 2).coerceAtLeast(0f), (bottom - top + grow * 2).coerceAtLeast(0f)),
                     CornerRadius(corner.x + grow), style = Stroke(2.dp.toPx())
@@ -257,36 +261,37 @@ fun CoachTour(menuOpen: Boolean, onOpenMenu: () -> Unit, onDone: () -> Unit) {
                 label = "tourBubble"
             ) { i ->
                 val s = steps[i]
-                Column(
+                Surface(
                     modifier = Modifier
                         .widthIn(max = 420.dp)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xF2202A36))
-                        .padding(18.dp)
+                        .fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 6.dp
                 ) {
-                    Text(stringResource(s.title), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(6.dp))
-                    Text(stringResource(s.desc), color = Color.White.copy(alpha = 0.75f), fontSize = 14.sp, lineHeight = 20.sp)
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${i + 1} / ${steps.size}", color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp)
-                        Spacer(Modifier.weight(1f))
-                        if (i < steps.size - 1) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text(stringResource(s.title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(stringResource(s.desc), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                stringResource(R.string.onboarding_skip), color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onDone).padding(horizontal = 10.dp, vertical = 6.dp)
+                                "${i + 1} / ${steps.size}",
+                                style = MaterialTheme.typography.labelMedium.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Spacer(Modifier.weight(1f))
+                            if (i < steps.size - 1) {
+                                TextButton(onClick = onDone) {
+                                    Text(stringResource(R.string.onboarding_skip))
+                                }
+                            }
+                            Button(onClick = next) {
+                                Text(stringResource(if (i < steps.size - 1) R.string.onboarding_next else R.string.tour_done))
+                            }
                         }
-                        Text(
-                            stringResource(if (i < steps.size - 1) R.string.onboarding_next else R.string.tour_done),
-                            color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(TourAccent)
-                                .clickable(onClick = next)
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
                     }
                 }
             }

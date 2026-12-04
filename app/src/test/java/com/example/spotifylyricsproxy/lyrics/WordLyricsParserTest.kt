@@ -96,4 +96,32 @@ class WordLyricsParserTest {
         assertEquals(2, lines.size)
         assertFalse(lines.any { it.isSecondaryVoice })
     }
+
+    @Test
+    fun `TTML x-bg background vocal parses separately after parent line`() {
+        val ttmlWithBg = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="10.000" end="14.000" ttm:agent="v1">
+                  <span begin="10.000" end="12.000">Main line</span>
+                  <span ttm:role="x-bg" begin="11.000" end="14.000">
+                    <span begin="11.000" end="12.500">(Ooh </span>
+                    <span begin="12.500" end="14.000">yeah)</span>
+                    <span ttm:role="x-translation">（哦耶）</span>
+                  </span>
+                </p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val lines = LrcParser.parse(ttmlWithBg)
+        assertEquals(2, lines.size)
+        assertFalse(lines[0].isBackgroundVocal)
+        assertEquals("Main line", lines[0].text)
+        assertTrue(lines[1].isBackgroundVocal)
+        assertEquals(11000L, lines[1].startMs)
+        assertEquals(14000L, lines[1].endMs)
+        assertEquals("(Ooh yeah)", lines[1].text)
+        assertEquals(2, lines[1].words.size)
+        assertEquals("（哦耶）", lines[1].translation)
+    }
 }

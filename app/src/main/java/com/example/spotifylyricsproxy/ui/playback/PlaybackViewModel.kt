@@ -12,6 +12,7 @@ import com.example.spotifylyricsproxy.core.model.LyricCandidate
 import com.example.spotifylyricsproxy.database.AppDatabase
 import com.example.spotifylyricsproxy.lyrics.LyricStatus
 import com.example.spotifylyricsproxy.lyrics.LyricsRepository
+import com.example.spotifylyricsproxy.lyrics.LyricsTranslationHelper
 import com.example.spotifylyricsproxy.lyrics.TranslationService
 import com.example.spotifylyricsproxy.notification.LyricsForegroundService
 import com.example.spotifylyricsproxy.ui.theme.TranslationPrefs
@@ -79,6 +80,9 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     val currentLyricLine: StateFlow<LrcLine?>
         get() = lyricsRepo.currentLine
 
+    val activeLineIndices: StateFlow<Set<Int>>
+        get() = lyricsRepo.activeLineIndices
+
     val parsedLyrics: StateFlow<List<LrcLine>>
         get() = lyricsRepo.parsedLyrics
 
@@ -101,15 +105,21 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     private val _translatedLine = MutableStateFlow<String?>(null)
     val translatedLine: StateFlow<String?> = _translatedLine.asStateFlow()
 
-    private val _fullTranslation = MutableStateFlow<String?>(null)
-    private var translationMap: Map<Long, String> = emptyMap()
+    private val _lineTranslations = MutableStateFlow<Map<Int, String>>(emptyMap())
+    val lineTranslations: StateFlow<Map<Int, String>> = _lineTranslations.asStateFlow()
+
+    /** Indices of lines currently awaiting machine translation (controls per-line preparing text). */
+    private val _pendingTranslationIndices = MutableStateFlow<Set<Int>>(emptySet())
+    val pendingTranslationIndices: StateFlow<Set<Int>> = _pendingTranslationIndices.asStateFlow()
 
     /** True while a machine translation is pending (first use also downloads a language pack). */
     private val _isPreparingTranslation = MutableStateFlow(false)
     val isPreparingTranslation: StateFlow<Boolean> = _isPreparingTranslation.asStateFlow()
 
+    private var translationGeneration = 0L
+
     /**
-     * Translation shipped with the lyrics (NetEase / TTML), converted for the target.
+     * Translation shipped with the lyrics (NetEase / QQ / TTML), converted for the target.
      * These are Chinese, so they only serve Chinese targets. Instant, no ML model needed.
      */
     private fun shippedTranslation(line: com.example.spotifylyricsproxy.core.model.LrcLine): String? {
@@ -121,7 +131,6 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private var translationJob: kotlinx.coroutines.Job? = null
     private var fullTranslationJob: kotlinx.coroutines.Job? = null
 
     private val _isTranslationEnabled = MutableStateFlow(false)
@@ -548,17 +557,17 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             // Re-translate the current lyrics with the active target.
             val lines = lyricsRepo.parsedLyrics.value
             if (lines.isNotEmpty()) {
-                translationMap = emptyMap()
+                _lineTranslations.value = emptyMap()
                 translateLyricsInFull(lines)
             }
         } else {
+            translationGeneration++
             fullTranslationJob?.cancel()
-            translationJob?.cancel()
-            translationMap = emptyMap()
+            _lineTranslations.value = emptyMap()
+            _pendingTranslationIndices.value = emptySet()
             _isPreparingTranslation.value = false
             _translatedLine.value = null
             _detectedLyricsLang.value = null
-            _fullTranslation.value = null
             // Reset chinese form to original when translation is off
             LyricDisplayPreferences.setChineseForm("original")
         }
@@ -570,7 +579,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         syncChineseFormFromTarget(lang)
         // Re-translate in the new target language.
         if (_isTranslationEnabled.value) {
-            translationMap = emptyMap()
+            _lineTranslations.value = emptyMap()
             _translatedLine.value = null
             val lines = lyricsRepo.parsedLyrics.value
             if (lines.isNotEmpty()) {
@@ -610,6 +619,20 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun currentLineIndex(lines: List<LrcLine>, line: LrcLine?): Int {
+        if (line == null || lines.isEmpty()) return -1
+        val refIdx = lines.indexOfFirst { it === line }
+        return if (refIdx >= 0) refIdx else lines.indexOf(line)
+    }
+
+    private fun publishTranslations(lines: List<LrcLine>, map: Map<Int, String>) {
+        val snapshot = map.toMap()
+        _lineTranslations.value = snapshot
+        val cur = lyricsRepo.currentLine.value
+        val idx = currentLineIndex(lines, cur)
+        _translatedLine.value = (if (idx >= 0) snapshot[idx] else null) ?: cur?.let { shippedTranslation(it) }
+    }
+
     private fun observeCurrentLineForTranslation() {
         viewModelScope.launch {
             lyricsRepo.currentLine.collect { line ->
@@ -617,24 +640,10 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                     _translatedLine.value = null
                     return@collect
                 }
-                shippedTranslation(line)?.let {
-                    _translatedLine.value = it
-                    return@collect
-                }
-                val tlyricText = translationMap[line.startMs]
-                if (tlyricText != null) {
-                    _translatedLine.value = tlyricText
-                    return@collect
-                }
-                // Full translation covers every line; only fall back to per-line
-                // translation when the full pass is not running or failed.
-                if (fullTranslationJob?.isActive == true) {
-                    _translatedLine.value = null
-                    return@collect
-                }
-                translationJob?.cancel()
-                _translatedLine.value = null
-                translateCurrentLine(line.text)
+                val lines = lyricsRepo.parsedLyrics.value
+                val idx = currentLineIndex(lines, line)
+                val mapped = if (idx >= 0) _lineTranslations.value[idx] else null
+                _translatedLine.value = mapped ?: shippedTranslation(line)
             }
         }
     }
@@ -677,17 +686,16 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         target: String
     ) {
         val form = if (target == "zh-TW") "traditional" else "simplified"
-        _fullTranslation.value = null
         if (LyricDisplayPreferences.chineseConvertMode.value == "below") {
             LyricDisplayPreferences.setChineseForm("original")
-            translationMap = lines.mapNotNull { l ->
+            val convertedMap = lines.mapIndexedNotNull { idx, l ->
                 val converted = convertChineseForm(l.text, form)
-                if (converted != l.text) l.startMs to converted else null
+                if (converted != l.text) idx to converted else null
             }.toMap()
-            _translatedLine.value = lyricsRepo.currentLine.value?.let { translationMap[it.startMs] }
+            publishTranslations(lines, convertedMap)
         } else {
             LyricDisplayPreferences.setChineseForm(form)
-            translationMap = emptyMap()
+            _lineTranslations.value = emptyMap()
             _translatedLine.value = null
         }
     }
@@ -699,95 +707,154 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         if (_isTranslationEnabled.value && lines.isNotEmpty()) translateLyricsInFull(lines)
     }
 
-    /** Translate all lines together (better context than line-by-line). */
+    /** Translate all lines (supporting mixed-language lyrics, shipped translations, online batch, and ML Kit fallback). */
     private fun translateLyricsInFull(lines: List<com.example.spotifylyricsproxy.core.model.LrcLine>) {
         fullTranslationJob?.cancel()
-        // Lyrics that ship their own translation need no model at all.
-        val textLines = lines.filter { it.text.isNotBlank() }
-        if (textLines.isNotEmpty() && textLines.all { shippedTranslation(it) != null }) {
-            _isPreparingTranslation.value = false
-            _translatedLine.value = lyricsRepo.currentLine.value?.let { shippedTranslation(it) }
+        val gen = ++translationGeneration
+        _pendingTranslationIndices.value = emptySet()
+        _isPreparingTranslation.value = false
+        fullTranslationJob = viewModelScope.launch {
+            try {
+                translateLyricsInFullInner(lines, gen)
+            } finally {
+                if (translationGeneration == gen) {
+                    _isPreparingTranslation.value = false
+                    _pendingTranslationIndices.value = emptySet()
+                }
+            }
+        }
+    }
+
+    private data class PendingTranslationLine(val index: Int, val text: String, val sourceLang: String)
+
+    private suspend fun translateLyricsInFullInner(
+        lines: List<com.example.spotifylyricsproxy.core.model.LrcLine>,
+        gen: Long
+    ) {
+        val target = _targetTranslationLang.value
+        val resultMap = mutableMapOf<Int, String>()
+
+        lines.forEachIndexed { idx, line ->
+            shippedTranslation(line)?.let { resultMap[idx] = it }
+        }
+
+        val nonBlankLines = lines.withIndex().filter { it.value.text.isNotBlank() }
+        if (nonBlankLines.isEmpty()) {
+            if (translationGeneration == gen) {
+                _lineTranslations.value = emptyMap()
+                _translatedLine.value = null
+            }
             return
         }
-        fullTranslationJob = viewModelScope.launch {
+
+        val translatableLines = nonBlankLines.filter { !LyricsTranslationHelper.isNonTranslatable(it.value.text) }
+        val shippedOnTranslatable = translatableLines.count { it.index in resultMap }
+        if (translatableLines.isEmpty() ||
+            shippedOnTranslatable == translatableLines.size ||
+            (resultMap.size.toFloat() / nonBlankLines.size >= 0.85f &&
+                translatableLines.all { it.index in resultMap })
+        ) {
+            if (translationGeneration == gen) publishTranslations(lines, resultMap)
+            return
+        }
+
+        try {
+            val sampleText = translatableLines.take(15).joinToString("\n") { it.value.text }
+            val scriptFirstPass = LyricsTranslationHelper.detectSongDominantScript(sampleText)
+            val songDominant = scriptFirstPass ?: translationService.detectLanguage(sampleText)
+            if (translationGeneration != gen) return
+            _detectedLyricsLang.value = songDominant
+
+            val pending = mutableListOf<PendingTranslationLine>()
+            var hasForeignTranslatable = false
+
+            for ((idx, line) in translatableLines) {
+                if (idx in resultMap) continue
+                val scriptLang = LyricsTranslationHelper.detectScriptLang(line.text, songDominant)
+                val srcLang = scriptLang
+                    ?: if (LyricsTranslationHelper.isLatinScriptLang(songDominant)) songDominant!!
+                    else (translationService.detectLanguage(line.text) ?: "en")
+                if (translationGeneration != gen) return
+
+                if (isChineseToChinese(srcLang, target)) {
+                    if (LyricDisplayPreferences.chineseConvertMode.value == "below") {
+                        val form = if (target == "zh-TW") "traditional" else "simplified"
+                        val converted = convertChineseForm(line.text, form)
+                        if (converted != line.text) resultMap[idx] = converted
+                    }
+                } else if (needsTranslation(srcLang, target)) {
+                    hasForeignTranslatable = true
+                    pending.add(PendingTranslationLine(idx, line.text, srcLang))
+                }
+            }
+
+            if (songDominant != null && isChineseToChinese(songDominant, target) && !hasForeignTranslatable) {
+                applyChineseConversion(lines, target)
+                return
+            }
+
+            publishTranslations(lines, resultMap)
+            if (pending.isEmpty()) return
+
+            val pendingSet = pending.mapTo(mutableSetOf()) { it.index }
+            _pendingTranslationIndices.value = pendingSet.toSet()
             _isPreparingTranslation.value = true
-            val self = coroutineContext[kotlinx.coroutines.Job]
-            try {
-                translateLyricsInFullInner(lines)
-            } finally {
-                // A replacement job may already be running; only the current one clears the flag.
-                if (fullTranslationJob === self) _isPreparingTranslation.value = false
-            }
-        }
-    }
 
-    private suspend fun translateLyricsInFullInner(lines: List<com.example.spotifylyricsproxy.core.model.LrcLine>) {
-        run {
-            val target = _targetTranslationLang.value
-            val fullText = lines.joinToString("\n") { it.text }
-            if (fullText.isBlank()) return@run
-            try {
-                val detected = translationService.detectLanguage(fullText)
-                _detectedLyricsLang.value = detected
-                if (detected != null && isChineseToChinese(detected, target)) {
-                    applyChineseConversion(lines, target)
-                    return@run
-                }
-                if (detected == null || !needsTranslation(detected, target)) {
-                    // Same language — no translation needed.
-                    _fullTranslation.value = null
-                    _translatedLine.value = null
-                    return@run
-                }
-                val translated = translationService.translate(fullText, detected, target)
-                if (translated == null) {
-                    _fullTranslation.value = null
-                    _translatedLine.value = null
-                    return@run
-                }
-                val translatedLines = translated.split("\n")
-                if (translatedLines.size == lines.size) {
-                    translationMap = lines.indices.associate { i -> lines[i].startMs to translatedLines[i] }
-                    _fullTranslation.value = translated
-                    val cur = lyricsRepo.currentLine.value
-                    _translatedLine.value = cur?.let { translationMap[it.startMs] }
-                    Log.i(TAG, "Full translation done: ${lines.size} lines -> $target")
-                } else {
-                    // Line count mismatch (translator merged/split lines): fall back per-line.
-                    Log.w(TAG, "Full translation line mismatch (${translatedLines.size} vs ${lines.size}), falling back per-line")
-                    _fullTranslation.value = null
-                    translationMap = emptyMap()
-                    val cur = lyricsRepo.currentLine.value
-                    if (cur != null) translateCurrentLine(cur.text)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Full translation failed", e)
-                _fullTranslation.value = null
-                _translatedLine.value = null
+            val groupedByKey = linkedMapOf<Pair<String, String>, MutableList<Int>>()
+            for (item in pending) {
+                groupedByKey.getOrPut(item.sourceLang to item.text) { mutableListOf() }.add(item.index)
             }
-        }
-    }
+            val translatedKeys = mutableSetOf<Pair<String, String>>()
 
-    /** Translate a single line of lyrics on the IO dispatcher. */
-    private fun translateCurrentLine(text: String) {
-        translationJob = viewModelScope.launch {
-            val target = _targetTranslationLang.value
-            try {
-                val detected = translationService.detectLanguage(text)
-                _detectedLyricsLang.value = detected
-                if (detected == null || isChineseToChinese(detected, target) || !needsTranslation(detected, target)) {
-                    _translatedLine.value = null
-                    return@launch
+            if (currentMeteredState != MeteredState.NONE) {
+                val bySource = groupedByKey.keys.groupBy { it.first }
+                for ((srcLang, keys) in bySource) {
+                    val indexed = keys.mapIndexed { kIdx, (_, text) -> kIdx to text }
+                    val batches = LyricsTranslationHelper.splitIntoBatches(indexed)
+                    for (batch in batches) {
+                        if (translationGeneration != gen) return
+                        val batchTexts = batch.map { it.second }
+                        val batchResult = translationService.translateBatchOnline(batchTexts, srcLang, target)
+                        if (translationGeneration != gen) return
+                        if (batchResult != null && batchResult.size == batch.size) {
+                            batch.forEachIndexed { bIdx, (_, origText) ->
+                                val key = srcLang to origText
+                                val cleaned = LyricsTranslationHelper.postprocessTranslation(
+                                    origText,
+                                    batchResult[bIdx],
+                                    target
+                                )
+                                groupedByKey[key]?.forEach { lineIdx ->
+                                    if (cleaned != null) resultMap[lineIdx] = cleaned
+                                    pendingSet.remove(lineIdx)
+                                }
+                                translatedKeys.add(key)
+                            }
+                            _pendingTranslationIndices.value = pendingSet.toSet()
+                            publishTranslations(lines, resultMap)
+                        }
+                    }
                 }
-                val translated = translationService.translate(text, detected, target)
-                _translatedLine.value = translated
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _translatedLine.value = null
             }
+
+            for ((key, lineIndices) in groupedByKey) {
+                if (translationGeneration != gen) return
+                if (key in translatedKeys) continue
+                val (srcLang, origText) = key
+                val translated = translationService.translate(origText, srcLang, target)
+                if (translationGeneration != gen) return
+                lineIndices.forEach { lineIdx ->
+                    if (translated != null) resultMap[lineIdx] = translated
+                    pendingSet.remove(lineIdx)
+                }
+                _pendingTranslationIndices.value = pendingSet.toSet()
+                if (translated != null) publishTranslations(lines, resultMap)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Full translation failed", e)
+            if (translationGeneration == gen) publishTranslations(lines, resultMap)
         }
     }
 

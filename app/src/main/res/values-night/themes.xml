@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.SpotifyLyricProxy" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#080D16</item>
-        <item name="android:colorBackground">#080D16</item>
+        <item name="android:windowBackground">#0F1413</item>
+        <item name="android:colorBackground">#0F1413</item>
     </style>
 </resources>

@@ -10,7 +10,9 @@ data class LrcLine(
     /** True when a duet's second singer sings this line (shown on the opposite side). */
     val isSecondaryVoice: Boolean = false,
     /** Translation shipped with the lyrics (NetEase tlyric, TTML translation); simplified Chinese. */
-    val translation: String? = null
+    val translation: String? = null,
+    /** True for TTML background vocals (`ttm:role="x-bg"`). */
+    val isBackgroundVocal: Boolean = false
 )
 
 data class LyricWord(

@@ -19,6 +19,7 @@ import com.example.spotifylyricsproxy.MainActivity
 import com.example.spotifylyricsproxy.R
 import com.example.spotifylyricsproxy.core.model.LrcLine
 import com.example.spotifylyricsproxy.database.AppDatabase
+import com.example.spotifylyricsproxy.lyrics.LyricStatus
 import com.example.spotifylyricsproxy.lyrics.LyricsRepository
 import com.example.spotifylyricsproxy.lyrics.isSpotifyTrackId
 import com.example.spotifylyricsproxy.mediasession.MediaSessionController
@@ -56,7 +57,9 @@ class LyricsForegroundService : Service() {
     private lateinit var mediaSessionController: MediaSessionController
     private var observerJob: Job? = null
     private var reclaimJob: Job? = null
+    private var autoRetryJob: Job? = null
     private var lastFetchedTrackId = ""
+    private var autoRetriedTrackId = ""
     private var lastStartAt = 0L
     private var wakeLock: PowerManager.WakeLock? = null
     private val silentAudio = SilentAudioKeeper()
@@ -71,6 +74,7 @@ class LyricsForegroundService : Service() {
         LyricDisplayPreferences.init(applicationContext)
         com.example.spotifylyricsproxy.core.AppSettings.init(applicationContext)
         SpotifyTokenStore.init(applicationContext)
+        setMeteredState(com.example.spotifylyricsproxy.util.ConnectivityObserver.currentState(applicationContext))
         createNotificationChannel()
         spotifyRepository = SpotifyRemoteRepository.getInstance(
             context = applicationContext,
@@ -225,8 +229,23 @@ class LyricsForegroundService : Service() {
     private fun startNotificationLoop(): Boolean {
         if (observerJob != null) {
             val now = android.os.SystemClock.elapsedRealtime()
+            setMeteredState(com.example.spotifylyricsproxy.util.ConnectivityObserver.currentState(applicationContext))
             spotifyRepository.refreshState(hard = now - lastStartAt > STALE_AFTER_MS)
             lastStartAt = now
+            val track = currentTrack.value
+            if (track.trackId.isNotBlank()) {
+                val status = lyricsRepository.lyricStatus.value
+                val needsRecover = status is LyricStatus.Error ||
+                    status is LyricStatus.NotFound ||
+                    status is LyricStatus.MobileDataRestricted ||
+                    status is LyricStatus.Idle ||
+                    (lyricsRepository.parsedLyrics.value.isEmpty() && status !is LyricStatus.Searching) ||
+                    (lyricsRepository.lyricSource.value == "lrclib" && isOnlineAllowedForLyrics())
+                if (needsRecover) {
+                    lastFetchedTrackId = ""
+                    fetchLyricsWhenTrackChanges(track)
+                }
+            }
             return true
         }
         try {
@@ -242,7 +261,21 @@ class LyricsForegroundService : Service() {
         lastStartAt = android.os.SystemClock.elapsedRealtime()
         watchSessionOrder()
         serviceScope.launch {
-            com.example.spotifylyricsproxy.util.ConnectivityObserver.observe(applicationContext).collect { setMeteredState(it) }
+            com.example.spotifylyricsproxy.util.ConnectivityObserver.observe(applicationContext).collect { state ->
+                setMeteredState(state)
+                val track = currentTrack.value
+                if (isOnlineAllowedForLyrics() && track.trackId.isNotBlank()) {
+                    val status = lyricsRepository.lyricStatus.value
+                    if (status is LyricStatus.MobileDataRestricted ||
+                        status is LyricStatus.Error ||
+                        status is LyricStatus.NotFound ||
+                        status is LyricStatus.Idle
+                    ) {
+                        lastFetchedTrackId = ""
+                        fetchLyricsWhenTrackChanges(track)
+                    }
+                }
+            }
         }
         serviceScope.launch {
             androidx.compose.runtime.snapshotFlow { com.example.spotifylyricsproxy.core.AppSettings.preferWordLyrics.value }
@@ -369,11 +402,12 @@ class LyricsForegroundService : Service() {
 
     private fun fetchLyricsWhenTrackChanges(track: SpotifyTrackInfo) {
         Log.i(TAG, "Track change received: id=${track.trackId} spotifyId=${isSpotifyTrackId(track.trackId)} title='${track.title}' artist='${track.artist}' album='${track.album}' dur=${track.durationMs} metered=${getMeteredState()}")
-        if (track.trackId.isBlank() || track.trackId == lastFetchedTrackId) {
+        if (track.trackId.isBlank() || track.title.isBlank() || track.artist.isBlank() || track.trackId == lastFetchedTrackId) {
             return
         }
 
         lastFetchedTrackId = track.trackId
+        autoRetryJob?.cancel()
         val todayChoice = LyricDisplayPreferences.effectiveMobileDataChoice()
         val isMetered = getMeteredState() == MeteredState.METERED
         val isOffline = getMeteredState() == MeteredState.NONE
@@ -402,6 +436,33 @@ class LyricsForegroundService : Service() {
                         durationMs = track.durationMs,
                         forceOnline = !isMetered
                     )
+                    val status = lyricsRepository.lyricStatus.value
+                    if (currentTrack.value.trackId == track.trackId &&
+                        autoRetriedTrackId != track.trackId &&
+                        isOnlineAllowedForLyrics() &&
+                        (status is LyricStatus.NotFound || status is LyricStatus.Error)
+                    ) {
+                        autoRetryJob?.cancel()
+                        autoRetryJob = serviceScope.launch {
+                            delay(4_000L)
+                            val curStatus = lyricsRepository.lyricStatus.value
+                            if (currentTrack.value.trackId == track.trackId &&
+                                autoRetriedTrackId != track.trackId &&
+                                isOnlineAllowedForLyrics() &&
+                                (curStatus is LyricStatus.NotFound || curStatus is LyricStatus.Error)
+                            ) {
+                                autoRetriedTrackId = track.trackId
+                                lyricsRepository.fetchLyrics(
+                                    trackId = track.trackId,
+                                    title = track.title,
+                                    artist = track.artist,
+                                    album = track.album,
+                                    durationMs = track.durationMs,
+                                    forceOnline = true
+                                )
+                            }
+                        }
+                    }
                 }
             }
             todayChoice == "deny" -> {

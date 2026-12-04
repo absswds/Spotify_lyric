@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -82,11 +83,12 @@ fun AppNavigation(
         }
     }
 
-    // Dark base canvas prevents white flashes during scaled-down predictive back transitions.
+    // Dark base canvas on player; surface on secondary pages prevents dark flash during predictive back in light mode.
+    val rootCanvas = if (isPlayback) Color(0xFF080D16) else MaterialTheme.colorScheme.surface
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF080D16))
+            .background(rootCanvas)
     ) {
         NavHost(
             navController = navController,
@@ -169,6 +171,8 @@ fun AppNavigation(
             if (!tourDone) {
                 kotlinx.coroutines.delay(1200)
                 tourReady = true
+            } else {
+                tourReady = false
             }
         }
         if (tourReady && !tourDone) {

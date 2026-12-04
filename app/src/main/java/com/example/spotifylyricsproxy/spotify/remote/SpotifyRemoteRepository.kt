@@ -639,6 +639,10 @@ class SpotifyRemoteRepository private constructor(
             }
         }
         systemAlbumArtJob = repositoryScope.launch {
+            // Spotify's session hands out a fresh (small) Bitmap on every metadata update;
+            // swapping it in each time restarts the cover fade and background sampling, so
+            // keep one cover per track and upgrade it once from the cache / Web API.
+            var artTrackId = ""
             systemTrackSource.albumArt.collect { art ->
                 val tid = _currentTrack.value.trackId
                 if (!otherDevicePlaying &&
@@ -648,7 +652,23 @@ class SpotifyRemoteRepository private constructor(
                     systemTrackSource.currentTrack.value.trackId == tid
                 ) {
                     if (art != null) {
+                        if (tid == artTrackId && _albumArt.value != null) return@collect
+                        artTrackId = tid
                         _albumArt.value = art
+                        launch {
+                            val better = withContext(Dispatchers.IO) { albumArtCache.get(tid) }
+                                ?: fetchHighResAlbumArt(tid)?.let {
+                                    withContext(Dispatchers.IO) { albumArtCache.put(tid, it) }
+                                }
+                            if (better != null &&
+                                !otherDevicePlaying &&
+                                !playingElsewhere &&
+                                _currentTrack.value.trackId == tid &&
+                                _connectionState.value !is SpotifyConnectionState.Connected
+                            ) {
+                                _albumArt.value = better
+                            }
+                        }
                     } else {
                         val cached = withContext(Dispatchers.IO) { albumArtCache.get(tid) }
                         if (!otherDevicePlaying &&

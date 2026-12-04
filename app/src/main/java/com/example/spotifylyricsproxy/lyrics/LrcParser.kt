@@ -26,27 +26,75 @@ object LrcParser {
     // Word text runs to the next timing tag, so a literal "(" in a word survives.
     private val YRC_WORD = Regex("""\((\d+),(\d+),\d+\)(.*?)(?=\(\d+,\d+,\d+\)|$)""")
     private val WHITESPACE = Regex("\\s+")
+    const val TRANSLATION_SEPARATOR = "\n---SL-TLYRIC---\n"
 
     /**
-     * @param translationLrc a separate LRC-timed translation (NetEase `tlyric`); each line
+     * Pack [syncedLyrics] and optional [translationLrc] into a single string for Room storage
+     * without changing the database schema.
+     */
+    fun packWithTranslation(syncedLyrics: String, translationLrc: String?): String {
+        if (translationLrc.isNullOrBlank() || syncedLyrics.contains(TRANSLATION_SEPARATOR)) {
+            return syncedLyrics
+        }
+        return "$syncedLyrics$TRANSLATION_SEPARATOR$translationLrc"
+    }
+
+    /**
+     * @param translationLrc a separate LRC-timed translation (NetEase `tlyric` / QQ `trans`); each line
      *   gets the translation whose timestamp is closest to its own (within 1 s).
      */
     fun parse(lrcText: String, translationLrc: String? = null): List<LrcLine> {
-        val cleaned = lrcText.removePrefix("\uFEFF")
-        val trimmed = cleaned.trimStart()
+        val cleanedFull = lrcText.removePrefix("\uFEFF")
+        val sepIdx = cleanedFull.indexOf(TRANSLATION_SEPARATOR)
+        val mainPart = if (sepIdx >= 0) cleanedFull.substring(0, sepIdx) else cleanedFull
+        val embeddedTrans = if (sepIdx >= 0) cleanedFull.substring(sepIdx + TRANSLATION_SEPARATOR.length) else null
+        val trimmed = mainPart.trimStart()
         val lines = stripLeadingCredits(when {
             trimmed.startsWith("<tt") || trimmed.startsWith("<?xml") -> parseTtml(trimmed)
-            cleaned.lineSequence().any { YRC_LINE.matches(it.trim()) } -> assignSpeakers(parseYrc(cleaned))
-            else -> assignSpeakers(parseLrc(cleaned))
+            mainPart.lineSequence().any { YRC_LINE.matches(it.trim()) } -> assignSpeakers(parseYrc(mainPart))
+            else -> assignSpeakers(parseLrc(mainPart))
         })
-        if (translationLrc.isNullOrBlank()) return lines
-        val translated = parseLrc(translationLrc.removePrefix("\uFEFF")).filter { it.text.isNotBlank() }
-        if (translated.isEmpty()) return lines
-        return lines.map { line ->
-            if (line.translation != null) return@map line
-            val match = translated.minByOrNull { abs(it.startMs - line.startMs) }
-            if (match != null && abs(match.startMs - line.startMs) <= 1_000) line.copy(translation = match.text) else line
+        val effectiveTrans = translationLrc?.takeIf { it.isNotBlank() } ?: embeddedTrans
+        if (effectiveTrans.isNullOrBlank()) return lines
+        return mergeTranslation(lines, effectiveTrans, minCoverage = 0f)
+    }
+
+    /**
+     * Merge an LRC-timed [translationLrc] into [lines] by nearest timestamp (within 1 s).
+     * When [minCoverage] > 0f, returns [lines] unchanged if fewer than [minCoverage]
+     * fraction of non-blank lines received a translation.
+     */
+    fun mergeTranslation(
+        lines: List<LrcLine>,
+        translationLrc: String,
+        minCoverage: Float = 0f
+    ): List<LrcLine> {
+        val translated = parseLrc(translationLrc.removePrefix("\uFEFF")).filter {
+            val t = it.text.trim()
+            t.isNotEmpty() && t != "//" && t != "-"
         }
+        if (translated.isEmpty()) return lines
+        var nonBlank = 0
+        var matched = 0
+        val merged = lines.map { line ->
+            val isNonBlank = line.text.isNotBlank()
+            if (isNonBlank) nonBlank++
+            if (line.translation != null) {
+                if (isNonBlank) matched++
+                return@map line
+            }
+            val match = translated.minByOrNull { abs(it.startMs - line.startMs) }
+            if (match != null && abs(match.startMs - line.startMs) <= 1_000) {
+                if (isNonBlank) matched++
+                line.copy(translation = match.text)
+            } else {
+                line
+            }
+        }
+        if (minCoverage > 0f && (nonBlank == 0 || matched.toFloat() / nonBlank < minCoverage)) {
+            return lines
+        }
+        return merged
     }
 
     private val CREDIT_LINE = Regex(
@@ -213,14 +261,80 @@ object LrcParser {
             val words = mutableListOf<LyricWord>()
             val plainSegments = StringBuilder()
             var translation: String? = blockTranslations[p.getAttribute("itunes:key")]
+            val secondary = agent != null && agent != mainAgent && agent != "v1000"
+            val bgLines = mutableListOf<LrcLine>()
             val children = p.childNodes
             for (c in 0 until children.length) {
                 val node = children.item(c)
                 when {
                     node is Element && node.tagName == "span" -> {
                         if (node.hasAttribute("ttm:role")) {
-                            if (node.getAttribute("ttm:role") == "x-translation" && translation == null) {
-                                translation = node.textContent?.trim()?.takeIf { it.isNotEmpty() }
+                            when (node.getAttribute("ttm:role")) {
+                                "x-translation" -> if (translation == null) {
+                                    translation = node.textContent?.trim()?.takeIf { it.isNotEmpty() }
+                                }
+                                "x-bg" -> {
+                                    val bgWords = mutableListOf<LyricWord>()
+                                    val bgPlain = StringBuilder()
+                                    var bgTranslation: String? = null
+                                    val bgChildren = node.childNodes
+                                    for (bc in 0 until bgChildren.length) {
+                                        val bNode = bgChildren.item(bc)
+                                        when {
+                                            bNode is Element && bNode.tagName == "span" -> {
+                                                if (bNode.hasAttribute("ttm:role")) {
+                                                    if (bNode.getAttribute("ttm:role") == "x-translation" && bgTranslation == null) {
+                                                        bgTranslation = bNode.textContent?.trim()?.takeIf { it.isNotEmpty() }
+                                                    }
+                                                    continue
+                                                }
+                                                val ws = parseTime(bNode.getAttribute("begin"))
+                                                val t = bNode.textContent.orEmpty()
+                                                if (ws != null) {
+                                                    val we = parseTime(bNode.getAttribute("end")) ?: ws
+                                                    if (t.isNotEmpty()) bgWords.add(LyricWord(ws, we.coerceAtLeast(ws), t))
+                                                } else if (t.isNotEmpty()) {
+                                                    bgPlain.append(t)
+                                                }
+                                            }
+                                            bNode.nodeType == Node.TEXT_NODE -> {
+                                                val t = bNode.nodeValue.orEmpty()
+                                                if (bgWords.isNotEmpty()) {
+                                                    if (t.isNotEmpty()) {
+                                                        val norm = t.replace(WHITESPACE, " ")
+                                                        val last = bgWords.last()
+                                                        if (!(last.text.endsWith(" ") && norm == " ")) {
+                                                            bgWords[bgWords.lastIndex] = last.copy(text = last.text + norm)
+                                                        }
+                                                    }
+                                                } else if (t.isNotEmpty()) {
+                                                    bgPlain.append(t)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    val bgText = bgWords.joinToString("") { it.text }.trim()
+                                        .ifEmpty { bgPlain.toString().replace(WHITESPACE, " ").trim() }
+                                    if (bgText.isNotEmpty()) {
+                                        val bgBegin = parseTime(node.getAttribute("begin"))
+                                            ?: bgWords.firstOrNull()?.startMs
+                                            ?: begin
+                                        val bgEnd = parseTime(node.getAttribute("end"))
+                                            ?: bgWords.lastOrNull()?.endMs
+                                            ?: end
+                                        bgLines.add(
+                                            LrcLine(
+                                                startMs = bgBegin,
+                                                text = bgText,
+                                                words = bgWords.toList(),
+                                                endMs = bgEnd,
+                                                isSecondaryVoice = secondary,
+                                                translation = bgTranslation,
+                                                isBackgroundVocal = true
+                                            )
+                                        )
+                                    }
+                                }
                             }
                             continue
                         }
@@ -249,10 +363,10 @@ object LrcParser {
             val lineText = words.joinToString("") { it.text }.trim()
                 .ifEmpty { plainSegments.toString().replace(WHITESPACE, " ").trim() }
             if (lineText.isEmpty()) continue
-            val secondary = agent != null && agent != mainAgent && agent != "v1000"
             lines.add(LrcLine(begin, lineText, words.toList(), end, secondary, translation))
+            lines.addAll(bgLines)
         }
-        return lines.sortedBy { it.startMs }
+        return lines.sortedWith(compareBy<LrcLine> { it.startMs }.thenBy { it.isBackgroundVocal })
     }
 
     internal fun parseTime(value: String?): Long? {

@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.lyrics
 
+import com.example.spotifylyricsproxy.core.ChineseConverter
 import kotlin.math.abs
 
 private val SPOTIFY_TRACK_ID_REGEX = Regex("^[A-Za-z0-9]{22}$")
@@ -21,8 +22,8 @@ fun cacheMatchesTrack(
     artist: String,
     durationMs: Long
 ): Boolean {
-    val normEntityTitle = entityTitle.trim()
-    val normTitle = title.trim()
+    val normEntityTitle = ChineseConverter.toTraditional(entityTitle.trim())
+    val normTitle = ChineseConverter.toTraditional(title.trim())
     if (normEntityTitle.isEmpty() || normTitle.isEmpty() || !normEntityTitle.equals(normTitle, ignoreCase = true)) {
         return false
     }
@@ -31,8 +32,8 @@ fun cacheMatchesTrack(
         return false
     }
 
-    val normEntityArtist = entityArtist.trim().lowercase()
-    val normArtist = artist.trim().lowercase()
+    val normEntityArtist = ChineseConverter.toTraditional(entityArtist.trim()).lowercase()
+    val normArtist = ChineseConverter.toTraditional(artist.trim()).lowercase()
     if (normEntityArtist.isEmpty() || normArtist.isEmpty()) {
         return false
     }

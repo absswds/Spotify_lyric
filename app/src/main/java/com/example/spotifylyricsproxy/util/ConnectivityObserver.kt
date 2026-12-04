@@ -22,6 +22,22 @@ enum class MeteredState {
 
 object ConnectivityObserver {
 
+    private fun stateFromCaps(caps: NetworkCapabilities?): MeteredState {
+        if (caps == null) return MeteredState.NONE
+        return if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
+            MeteredState.UNMETERED
+        } else {
+            MeteredState.METERED
+        }
+    }
+
+    /** Synchronous snapshot of current network state. */
+    fun currentState(context: Context): MeteredState {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val activeNetwork = cm.activeNetwork ?: return MeteredState.NONE
+        return stateFromCaps(cm.getNetworkCapabilities(activeNetwork))
+    }
+
     /**
      * Emits [MeteredState] whenever the default network's metered status changes.
      *
@@ -32,24 +48,8 @@ object ConnectivityObserver {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         var activeDefaultNetwork: Network? = cm.activeNetwork
 
-        fun stateFromCaps(caps: NetworkCapabilities?): MeteredState {
-            if (caps == null) return MeteredState.NONE
-            return if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
-                MeteredState.UNMETERED
-            } else {
-                MeteredState.METERED
-            }
-        }
-
-        fun currentState(): MeteredState {
-            val activeNetwork = cm.activeNetwork
-            activeDefaultNetwork = activeNetwork
-            if (activeNetwork == null) return MeteredState.NONE
-            return stateFromCaps(cm.getNetworkCapabilities(activeNetwork))
-        }
-
         // Emit the initial state immediately
-        trySend(currentState())
+        trySend(currentState(context))
 
         val callback = object : NetworkCallback() {
             override fun onAvailable(network: Network) {

@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.lyrics.qqmusic
 
+import com.example.spotifylyricsproxy.core.ChineseConverter
 import com.example.spotifylyricsproxy.core.model.LyricCandidate
 import com.example.spotifylyricsproxy.lyrics.LyricsSource
 import com.example.spotifylyricsproxy.lyrics.lrclib.LyricsSearchRequest
@@ -11,8 +12,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Base64
@@ -29,95 +32,169 @@ class QQMusicLyricsSource : LyricsSource {
         .readTimeout(5, TimeUnit.SECONDS)
         .build()
 
+    private data class QqSong(
+        val id: Long,
+        val name: String,
+        val singer: String,
+        val album: String,
+        val durationMs: Long
+    )
+
+    private companion object {
+        const val TAG = "QQMusic"
+        const val MOBILE_VERSION = "20080508"
+        const val MOBILE_METHOD_KEY = "music.search.SearchCgiService.DoSearchForQQMusicMobile"
+        val HIGHLIGHT = Regex("</?em>")
+    }
+
     override suspend fun search(request: LyricsSearchRequest): List<LyricCandidate> =
         withContext(Dispatchers.IO) {
-            val candidates = mutableListOf<LyricCandidate>()
-            android.util.Log.i("QQMusic", "Searching: ${request.trackName} ${request.artistName}")
-
             try {
-                val keyword = "${request.searchTitle} ${request.artistName}"
-                val encoded = URLEncoder.encode(keyword, "UTF-8")
-                val searchUrl = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=$encoded&format=json&p=1&n=3&cr=1&aggr=1"
-                val searchBody = client.newCall(
-                    Request.Builder().url(searchUrl)
-                        .header("Referer", "https://y.qq.com/")
-                        .build()
-                ).awaitResponse().use { resp ->
-                    if (!resp.isSuccessful) null else resp.body?.string()
-                } ?: return@withContext candidates.also { android.util.Log.w("QQMusic", "Search empty response") }
+                val simpTitle = ChineseConverter.toSimplified(request.searchTitle)
+                val simpArtist = ChineseConverter.toSimplified(request.artistName)
+                // The Android search endpoint answers where the old web one times out. A
+                // title-only retry finds songs whose artist is spelled differently on QQ
+                // (English vs Chinese); LyricMatcher rejects wrong-artist hits afterwards.
+                // Both queries always run: with an English artist name the top hits can all be
+                // covers, while the bare title lists the original first (and vice versa).
+                var songs = (searchMobile("$simpTitle $simpArtist".trim()) + searchMobile(simpTitle))
+                    .distinctBy { it.id }
+                if (songs.isEmpty()) songs = searchLegacy("$simpTitle $simpArtist".trim())
+                // Closest in length first: the right recording is rarely the one a fixed cap keeps.
+                if (request.durationMs > 0) songs = songs.sortedBy { kotlin.math.abs(it.durationMs - request.durationMs) }
+                android.util.Log.i(TAG, "Found ${songs.size} songs for ${request.trackName}")
+                if (songs.isEmpty()) return@withContext emptyList()
 
-                val searchJson = JSONObject(unwrapJsonp(searchBody))
-                val songList = searchJson.optJSONObject("data")?.optJSONObject("song")?.optJSONArray("list")
-                    ?: return@withContext candidates.also { android.util.Log.w("QQMusic", "No song list") }
-
-                android.util.Log.i("QQMusic", "Found ${songList.length()} songs")
-                if (songList.length() == 0) return@withContext candidates
-
-                val found = coroutineScope {
-                    (0 until minOf(MAX_SONGS, songList.length())).map { k ->
-                        async {
-                            val song = songList.getJSONObject(k)
-                            val songid = song.optLong("songid", 0L)
-                            val songmid = song.optString("songmid", "")
-                            val songName = song.optString("songname", "")
-                            val singer = song.optJSONArray("singer")?.optJSONObject(0)?.optString("name", "") ?: ""
-                            val albumName = song.optJSONObject("album")?.optString("name", "") ?: ""
-                            val duration = song.optInt("interval", 0) * 1000L
-
-                            if (songid > 0) {
-                                val lyricUrl = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?musicid=$songid&g_tk=5381&format=json"
-                                val lyricBody = client.newCall(
-                                    Request.Builder().url(lyricUrl)
-                                        .header("Referer", "https://y.qq.com/")
-                                        .build()
-                                ).awaitResponse().use { resp ->
-                                    if (resp.isSuccessful) resp.body?.string() else null
-                                }
-                                if (lyricBody != null) {
-                                    try {
-                                        val lyricJson = JSONObject(unwrapJsonp(lyricBody))
-                                        if (lyricJson.optInt("retcode", -1) == 0) {
-                                            val lyricEncoded = lyricJson.optString("lyric", "")
-                                            if (lyricEncoded.isNotEmpty()) {
-                                                val synced = try {
-                                                    Base64.getDecoder().decode(lyricEncoded).decodeToString()
-                                                } catch (e: Exception) {
-                                                    android.util.Log.w("QQMusic", "Base64 decode failed: ${e.message}")
-                                                    null
-                                                }
-                                                val lyrics = fetchQrcAsYrc(songid) ?: synced
-                                                if (lyrics != null) {
-                                                    return@async LyricCandidate(
-                                                        id = if (songid > 0L) songid else songmid.hashCode().toLong(),
-                                                        trackName = songName,
-                                                        artistName = singer,
-                                                        albumName = albumName,
-                                                        durationMs = duration,
-                                                        syncedLyrics = lyrics,
-                                                        plainLyrics = null,
-                                                        source = name,
-                                                        score = 0
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    } catch (e: Exception) {
-                                        android.util.Log.w("QQMusic", "Lyric JSON error: ${e.message}")
-                                    }
-                                }
-                            }
-                            null
-                        }
-                    }.awaitAll().filterNotNull()
-                }
-                candidates.addAll(found)
+                coroutineScope {
+                    songs.take(MAX_SONGS).map { song -> async { fetchCandidate(song) } }.awaitAll()
+                }.filterNotNull()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                android.util.Log.w("QQMusic", "Search failed: ${e.message}")
+                android.util.Log.w(TAG, "Search failed: ${e.message}")
+                emptyList()
             }
-            candidates
         }
+
+    /** The endpoint now and then answers an empty list for a query that works a moment later. */
+    private suspend fun searchMobile(keyword: String): List<QqSong> {
+        repeat(2) { attempt ->
+            if (attempt > 0) kotlinx.coroutines.delay(500)
+            val songs = searchMobileOnce(keyword)
+            if (songs.isNotEmpty()) return songs
+        }
+        return emptyList()
+    }
+
+    private suspend fun searchMobileOnce(keyword: String): List<QqSong> {
+        if (keyword.isBlank()) return emptyList()
+        return try {
+            val param = JSONObject()
+                .put("query", keyword).put("highlight", 1).put("searchid", "").put("sub_searchid", 0)
+                .put("search_type", 0).put("nqc_flag", 0).put("sin", 0).put("ein", 30)
+                .put("page_num", 1).put("num_per_page", 10).put("cat", 2).put("grp", 1)
+                .put("remoteplace", "").put("from", "").put("multi_zhida", 1).put("sem", 0)
+                .put("related_data", "").put("ambi_data", "")
+            val body = JSONObject()
+                .put("comm", JSONObject().put("ct", "11").put("v", MOBILE_VERSION)
+                    .put("tmeLoginType", "0").put("tmeLoginMethod", "0"))
+                .put(MOBILE_METHOD_KEY, JSONObject()
+                    .put("module", "music.search.SearchCgiService")
+                    .put("method", "DoSearchForQQMusicMobile")
+                    .put("param", param))
+            val req = Request.Builder()
+                .url("https://u6.y.qq.com/cgi-bin/musicu.fcg")
+                .header("User-Agent", "QQMusic $MOBILE_VERSION(android)")
+                .post(body.toString().toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+                .build()
+            val text = client.newCall(req).awaitResponse().use { if (it.isSuccessful) it.body?.string() else null }
+                ?: return emptyList()
+            val list = JSONObject(text).optJSONObject(MOBILE_METHOD_KEY)
+                ?.optJSONObject("data")?.optJSONObject("body")?.optJSONArray("item_song")
+                ?: return emptyList()
+            (0 until list.length()).mapNotNull { i ->
+                val s = list.optJSONObject(i) ?: return@mapNotNull null
+                val id = s.optLong("id", 0L)
+                if (id <= 0L) return@mapNotNull null
+                QqSong(
+                    id = id,
+                    name = s.optString("name").replace(HIGHLIGHT, ""),
+                    singer = s.optJSONArray("singer")?.optJSONObject(0)?.optString("name").orEmpty().replace(HIGHLIGHT, ""),
+                    album = s.optJSONObject("album")?.optString("name").orEmpty(),
+                    durationMs = s.optInt("interval", 0) * 1000L
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "Mobile search failed: ${e.message}")
+            emptyList()
+        }
+    }
+
+    /** The old web endpoint: kept as a last resort in case the Android one changes. */
+    private suspend fun searchLegacy(keyword: String): List<QqSong> {
+        if (keyword.isBlank()) return emptyList()
+        return try {
+            val url = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w=${URLEncoder.encode(keyword, "UTF-8")}" +
+                "&format=json&p=1&n=3&cr=1&aggr=1"
+            val text = client.newCall(Request.Builder().url(url).header("Referer", "https://y.qq.com/").build())
+                .awaitResponse().use { if (it.isSuccessful) it.body?.string() else null } ?: return emptyList()
+            val list = JSONObject(unwrapJsonp(text)).optJSONObject("data")?.optJSONObject("song")?.optJSONArray("list")
+                ?: return emptyList()
+            (0 until list.length()).mapNotNull { i ->
+                val s = list.optJSONObject(i) ?: return@mapNotNull null
+                val id = s.optLong("songid", 0L)
+                if (id <= 0L) return@mapNotNull null
+                QqSong(
+                    id = id,
+                    name = s.optString("songname"),
+                    singer = s.optJSONArray("singer")?.optJSONObject(0)?.optString("name").orEmpty(),
+                    album = s.optJSONObject("album")?.optString("name").orEmpty(),
+                    durationMs = s.optInt("interval", 0) * 1000L
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "Legacy search failed: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private suspend fun fetchCandidate(song: QqSong): LyricCandidate? {
+        return try {
+            val lyricUrl = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?musicid=${song.id}&g_tk=5381&format=json"
+            val lyricBody = client.newCall(Request.Builder().url(lyricUrl).header("Referer", "https://y.qq.com/").build())
+                .awaitResponse().use { if (it.isSuccessful) it.body?.string() else null }
+            val lyricJson = lyricBody?.let { JSONObject(unwrapJsonp(it)) }
+                ?.takeIf { it.optInt("retcode", -1) == 0 }
+            val lrc = lyricJson?.optString("lyric", "").orEmpty().takeIf { it.isNotEmpty() }?.let {
+                runCatching { Base64.getDecoder().decode(it).decodeToString() }.getOrNull()
+            }
+            val lyrics = fetchQrcAsYrc(song.id) ?: lrc ?: return null
+            val trans = lyricJson?.optString("trans", "").orEmpty().takeIf { it.isNotEmpty() }?.let {
+                runCatching { Base64.getDecoder().decode(it).decodeToString() }.getOrNull()?.takeIf { t -> t.isNotBlank() }
+            }
+            LyricCandidate(
+                id = song.id,
+                trackName = song.name,
+                artistName = song.singer,
+                albumName = song.album,
+                durationMs = song.durationMs,
+                syncedLyrics = lyrics,
+                plainLyrics = null,
+                translation = trans,
+                source = name,
+                score = 0
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "Lyric fetch failed for ${song.id}: ${e.message}")
+            null
+        }
+    }
 
     private fun unwrapJsonp(raw: String): String {
         val trimmed = raw.trim()
@@ -150,7 +227,7 @@ class QQMusicLyricsSource : LyricsSource {
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        android.util.Log.w("QQMusic", "QRC fetch failed: ${e.message}")
+        android.util.Log.w(TAG, "QRC fetch failed: ${e.message}")
         null
     }
 }

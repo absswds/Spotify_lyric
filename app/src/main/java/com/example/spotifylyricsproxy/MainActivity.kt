@@ -12,6 +12,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.lifecycleScope
+import androidx.compose.ui.graphics.toArgb
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyTokenStore
 import com.example.spotifylyricsproxy.ui.navigation.AppNavigation
 import com.example.spotifylyricsproxy.ui.onboarding.OnboardingScreen
@@ -105,10 +106,19 @@ class MainActivity : ComponentActivity() {
                             precacheViewModel = precacheViewModel
                         )
                     } else {
-                        LaunchedEffect(Unit) {
+                        val isDark = ThemePreferences.isDarkTheme()
+                        LaunchedEffect(isDark) {
+                            val barStyle = if (isDark) {
+                                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                            } else {
+                                SystemBarStyle.light(
+                                    android.graphics.Color.TRANSPARENT,
+                                    androidx.compose.ui.graphics.Color(0x26000000).toArgb()
+                                )
+                            }
                             enableEdgeToEdge(
-                                statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-                                navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                                statusBarStyle = barStyle,
+                                navigationBarStyle = barStyle
                             )
                         }
                         OnboardingScreen(onFinish = com.example.spotifylyricsproxy.core.AppSettings::finishOnboarding)

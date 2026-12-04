@@ -1,6 +1,7 @@
 package com.example.spotifylyricsproxy.lyrics.kugou
 
 import android.util.Log
+import com.example.spotifylyricsproxy.core.ChineseConverter
 import com.example.spotifylyricsproxy.core.model.LyricCandidate
 import com.example.spotifylyricsproxy.lyrics.LyricsSource
 import com.example.spotifylyricsproxy.lyrics.lrclib.LyricsSearchRequest
@@ -50,22 +51,95 @@ class KugouLyricsSource : LyricsSource {
 
     override suspend fun search(request: LyricsSearchRequest): List<LyricCandidate> {
         val bare = request.searchTitle.replace(FEAT, "").trim()
-        val keywords = listOf(bare, request.searchTitle).filter { it.isNotBlank() }.distinct()
-            .map { "$it ${request.artistName}".trim() }
-        val songs = coroutineScope {
-            keywords.map { kw -> async(Dispatchers.IO) { searchSongsRetrying(kw) } }.awaitAll()
-        }.flatten().distinctBy { it.optStr("FileHash") ?: "" }
-            .filter { !it.optStr("FileHash").isNullOrBlank() }
+        val simpTitle = ChineseConverter.toSimplified(bare)
+        val simpArtist = ChineseConverter.toSimplified(request.artistName)
+        val keywords = buildList {
+            for (t in listOf(simpTitle, bare, request.searchTitle)) {
+                if (t.isBlank()) continue
+                add("$t $simpArtist".trim())
+                if (simpArtist != request.artistName) {
+                    add("$t ${request.artistName}".trim())
+                }
+            }
+        }.distinct()
 
         return coroutineScope {
-            songs.take(MAX_LYRIC_FETCHES).map { song ->
+            val songSearchDeferred = async(Dispatchers.IO) {
+                val songs = keywords.map { kw -> async { searchSongsRetrying(kw) } }.awaitAll()
+                    .flatten()
+                    .distinctBy { it.optStr("FileHash") ?: "" }
+                    .filter { !it.optStr("FileHash").isNullOrBlank() }
+
+                songs.take(MAX_LYRIC_FETCHES).map { song ->
+                    async {
+                        try {
+                            fetchCandidate(song)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Lyric fetch failed: ${e.message}")
+                            null
+                        }
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            val directDeferred = async(Dispatchers.IO) {
+                searchDirectLyrics(simpTitle, simpArtist, request.durationMs)
+            }
+            (songSearchDeferred.await() + directDeferred.await()).distinctBy { it.id }
+        }
+    }
+
+    private suspend fun searchDirectLyrics(
+        simpTitle: String,
+        simpArtist: String,
+        durationMs: Long
+    ): List<LyricCandidate> {
+        if (simpTitle.isBlank() || durationMs <= 0L) return emptyList()
+        // song_search_v2 now often answers an empty list for everything, so this endpoint is
+        // the main way in. "artist - title" misses when the artist is spelled differently
+        // (English vs Chinese), so the bare title is tried as well; scoring weeds out wrong songs.
+        val keywords = listOfNotNull(
+            if (simpArtist.isBlank()) null else "$simpArtist - $simpTitle",
+            simpTitle
+        )
+        val items = keywords.flatMap { kw ->
+            val url = "$CANDIDATES_URL?ver=1&man=yes&client=mobi&keyword=${URLEncoder.encode(kw, "UTF-8")}&duration=$durationMs"
+            try {
+                getJson(url)?.optArr("candidates")
+                    ?.mapNotNull { el -> if (el.isJsonObject) el.asJsonObject else null }
+                    .orEmpty()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Direct lyric search failed: ${e.message}")
+                emptyList()
+            }
+        }.distinctBy { it.optStr("id") }
+        if (items.isEmpty()) return emptyList()
+        return coroutineScope {
+            items.take(3).map { item ->
                 async(Dispatchers.IO) {
                     try {
-                        fetchCandidate(song)
+                        val id = item.optStr("id") ?: return@async null
+                        val accessKey = item.optStr("accesskey") ?: return@async null
+                        val content = getJson("$DOWNLOAD_URL?ver=1&client=pc&id=$id&accesskey=$accessKey&fmt=krc&charset=utf8")
+                            ?.optStr("content")?.takeIf { it.isNotBlank() } ?: return@async null
+                        val yrc = KrcDecoder.krcToYrc(KrcDecoder.decrypt(content)).takeIf { it.isNotBlank() } ?: return@async null
+                        LyricCandidate(
+                            id = id.toLongOrNull() ?: 0L,
+                            trackName = item.optStr("song").orEmpty(),
+                            artistName = item.optStr("singer").orEmpty(),
+                            albumName = "",
+                            durationMs = item.optLong("duration") ?: durationMs,
+                            syncedLyrics = yrc,
+                            source = name,
+                            score = 0
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        Log.w(TAG, "Lyric fetch failed: ${e.message}")
+                        Log.w(TAG, "Direct lyric download failed: ${e.message}")
                         null
                     }
                 }

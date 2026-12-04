@@ -1,6 +1,7 @@
 package com.example.spotifylyricsproxy.lyrics
 
 import com.example.spotifylyricsproxy.core.AppSettings
+import com.example.spotifylyricsproxy.core.ChineseConverter
 import android.os.SystemClock
 import android.util.Log
 import com.example.spotifylyricsproxy.core.model.LrcLine
@@ -187,6 +188,9 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
     private val _currentLine = MutableStateFlow<LrcLine?>(null)
     val currentLine: StateFlow<LrcLine?> = _currentLine.asStateFlow()
 
+    private val _activeLineIndices = MutableStateFlow<Set<Int>>(emptySet())
+    val activeLineIndices: StateFlow<Set<Int>> = _activeLineIndices.asStateFlow()
+
     private val _lyricStatus = MutableStateFlow<LyricStatus>(LyricStatus.Idle)
     val lyricStatus: StateFlow<LyricStatus> = _lyricStatus.asStateFlow()
 
@@ -262,6 +266,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         // we check cache and query online sources.
         _parsedLyrics.value = emptyList()
         _currentLine.value = null
+        _activeLineIndices.value = emptySet()
         _lyricStatus.value = LyricStatus.Searching
 
         // Load rejected lyric IDs for blacklist filtering
@@ -384,9 +389,17 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             val prefetchedHits = prefetched?.takeIf { it.first == trackId }?.second?.also {
                 prefetched = null
             }
-            val candidates = prefetchedHits
+            var candidates = prefetchedHits
                 ?: withContext(Dispatchers.IO) { aggregateSearch(request) }
             if (stale()) return
+
+            if (candidates.isEmpty()) {
+                Log.i(TAG, "fetchLyrics returned 0 results for '$title $artist', trying title-only")
+                candidates = withContext(Dispatchers.IO) {
+                    aggregateSearch(LyricsSearchRequest(trackName = title, artistName = "", durationMs = durationMs), waitAll = true)
+                }
+                if (stale()) return
+            }
 
             if (candidates.isEmpty()) {
                 Log.w(TAG, "No lyrics found for: $title - $artist")
@@ -439,7 +452,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
                 return
             }
 
-            val best = filtered.first()
+            val best = enrichWithSiblingTranslation(filtered.first(), scored)
             _candidates.value = scored
             Log.i(TAG, "Best match: ${best.trackName} (score: ${best.score})")
             if (best.score < MIN_ACCEPT_SCORE) {
@@ -490,11 +503,12 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         if (index < 0 || index >= list.size) return
         val generation = fetchGeneration.incrementAndGet()
         val trackId = currentTrackId.ifBlank { return }
-        val candidate = list[index]
+        val candidate = enrichWithSiblingTranslation(list[index], list)
         Log.i(TAG, "Manual select: source=${candidate.source} title=${candidate.trackName} score=${candidate.score} hasSynced=${!candidate.syncedLyrics.isNullOrEmpty()}")
 
         _parsedLyrics.value = emptyList()
         _currentLine.value = null
+        _activeLineIndices.value = emptySet()
         setSource(candidate.source)
 
         cacheResult(
@@ -595,7 +609,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
 
             _candidates.value = scored
 
-            val best = filtered.firstOrNull()
+            val best = filtered.firstOrNull()?.let { enrichWithSiblingTranslation(it, scored) }
             if (best != null && (LyricMatcher.isAutoAccept(best.score) || best.score >= MIN_ACCEPT_SCORE)) {
                 setSource(best.source)
                 cacheResult(t, searchTitle, searchArtist, searchAlbum, searchDuration, best)
@@ -606,20 +620,24 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
                     if (lines.isNotEmpty()) {
                         _parsedLyrics.value = lines
                         _currentLine.value = null
+                        _activeLineIndices.value = emptySet()
                         _lyricStatus.value = LyricStatus.Synced(best.score)
                     } else {
                         _parsedLyrics.value = emptyList()
                         _currentLine.value = null
+                        _activeLineIndices.value = emptySet()
                         _lyricStatus.value = LyricStatus.ParseError
                     }
                 } else {
                     _parsedLyrics.value = emptyList()
                     _currentLine.value = null
+                    _activeLineIndices.value = emptySet()
                     _lyricStatus.value = LyricStatus.PlainOnly
                 }
             } else if (scored.isNotEmpty()) {
                 _parsedLyrics.value = emptyList()
                 _currentLine.value = null
+                _activeLineIndices.value = emptySet()
                 _lyricStatus.value = LyricStatus.LowConfidence(scored.first().score)
             }
         } catch (e: CancellationException) {
@@ -682,6 +700,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             val scored = LyricRanker.rank(withPrior, title, artist, "", durationMs, preferWords)
             return LyricMatcher.filterRejected(scored, rejectedIds).firstOrNull()
                 ?.takeIf { it.score >= MIN_ACCEPT_SCORE && (!it.syncedLyrics.isNullOrEmpty() || !it.plainLyrics.isNullOrEmpty()) }
+                ?.let { enrichWithSiblingTranslation(it, scored) }
         }
         val stage1 = withContext(Dispatchers.IO) {
             aggregateSearch(request, waitAll = true, stopOnAmll = true) {
@@ -710,7 +729,8 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         } else {
             LyricCacheEntity(
                 spotifyTrackId = trackId, title = title, artist = artist, durationMs = durationMs,
-                syncedLyrics = best.syncedLyrics, plainLyrics = best.plainLyrics,
+                syncedLyrics = best.syncedLyrics?.let { LrcParser.packWithTranslation(it, best.translation) },
+                plainLyrics = best.plainLyrics,
                 fetchStatus = if (!best.syncedLyrics.isNullOrEmpty()) "success" else "plain_only",
                 confidenceScore = best.score, source = best.source
             )
@@ -766,6 +786,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         // Clear current lyrics so user sees empty state
         _parsedLyrics.value = emptyList()
         _currentLine.value = null
+        _activeLineIndices.value = emptySet()
         _lyricStatus.value = LyricStatus.NotFound
 
         // Re-run search while keeping the rejection we just recorded!
@@ -818,7 +839,11 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         // Positive offset = lyrics appear later, so we look at an earlier position.
         // The per-song offset stacks on top of the global one from Settings.
         val adjustedPosition = (positionMs - _offsetMs - AppSettings.globalOffsetMs.value).coerceAtLeast(0)
-        val line = LyricSyncEngine.findCurrentLine(lines, adjustedPosition)
+        val active = LyricSyncEngine.findActiveIndices(lines, adjustedPosition)
+        if (active != _activeLineIndices.value) {
+            _activeLineIndices.value = active
+        }
+        val line = LyricSyncEngine.findPrimaryActiveLine(lines, active, adjustedPosition)
         if (line != _currentLine.value) {
             _currentLine.value = line
         }
@@ -847,7 +872,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             artist = artist,
             album = album,
             durationMs = durationMs,
-            syncedLyrics = best.syncedLyrics,
+            syncedLyrics = best.syncedLyrics?.let { LrcParser.packWithTranslation(it, best.translation) },
             plainLyrics = best.plainLyrics,
             fetchStatus = fetchStatus,
             confidenceScore = best.score,
@@ -856,6 +881,31 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         )
         withContext(Dispatchers.IO) { cacheDao.upsert(entity) }
         Log.i(TAG, "Cached: $title source=${best.source} score=${best.score} status=$fetchStatus")
+    }
+
+    /**
+     * When [best] has no shipped translation, borrow one from a high-confidence sibling
+     * candidate (e.g. AMLL/LRCLIB/Kugou lyrics + NetEase/QQ translation) if at least 50%
+     * of lines align by timestamp.
+     */
+    private fun enrichWithSiblingTranslation(
+        best: LyricCandidate,
+        allScored: List<LyricCandidate>
+    ): LyricCandidate {
+        if (!best.translation.isNullOrBlank() || best.syncedLyrics.isNullOrBlank()) return best
+        val parsed = LrcParser.parse(best.syncedLyrics)
+        if (parsed.isEmpty() || parsed.any { it.translation != null }) return best
+        val siblings = allScored
+            .filter { it.score >= 65 && !it.translation.isNullOrBlank() }
+            .sortedByDescending { it.score }
+        for (sibling in siblings) {
+            val trans = sibling.translation ?: continue
+            val merged = LrcParser.mergeTranslation(parsed, trans, minCoverage = 0.5f)
+            if (merged.any { it.translation != null }) {
+                return best.copy(translation = trans)
+            }
+        }
+        return best
     }
 
     private suspend fun cacheNotfound(
@@ -939,6 +989,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             _currentOffsetMs.value = 0L
             _lyricSource.value = "manual"
             _currentLine.value = null
+            _activeLineIndices.value = emptySet()
             _parsedLyrics.value = lines
             _lyricStatus.value = LyricStatus.Synced(100)
         }
@@ -950,6 +1001,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         prefetched = null
         _parsedLyrics.value = emptyList()
         _currentLine.value = null
+        _activeLineIndices.value = emptySet()
         _lyricStatus.value = LyricStatus.Idle
         _candidates.value = emptyList()
         _lyricSource.value = ""
@@ -965,6 +1017,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         if (trackId.isNotBlank()) currentTrackId = trackId
         _parsedLyrics.value = emptyList()
         _currentLine.value = null
+        _activeLineIndices.value = emptySet()
         _candidates.value = emptyList()
         _lyricStatus.value = LyricStatus.MobileDataRestricted
     }
@@ -975,25 +1028,57 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         artist: String,
         durationMs: Long
     ): LyricCacheEntity? = withContext(Dispatchers.IO) {
-        cacheDao.getByTrackId(trackId)?.let { return@withContext it }
+        val preferWords = AppSettings.preferWordLyrics.value
+        val byId = cacheDao.getByTrackId(trackId)
+        if (byId != null && (
+                byId.source == "manual" ||
+                    isUserPick(byId) ||
+                    (isReusableNonLrcCache(byId) && cacheMatchesPreference(byId.syncedLyrics, preferWords))
+            )
+        ) {
+            return@withContext byId
+        }
+
         val trimmedTitle = title.trim()
-        if (trimmedTitle.isEmpty()) return@withContext null
-        val hit = cacheDao.getByTitle(trimmedTitle)
-            .filter { cacheMatchesTrack(it.title, it.artist, it.durationMs, title, artist, durationMs) }
+        val titleCandidates = if (trimmedTitle.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(
+                trimmedTitle,
+                ChineseConverter.toSimplified(trimmedTitle),
+                ChineseConverter.toTraditional(trimmedTitle)
+            ).filter { it.isNotBlank() }
+                .distinct()
+                .flatMap { cacheDao.getByTitle(it) }
+        }
+
+        val combined = (listOfNotNull(byId) + titleCandidates)
+            .distinctBy { it.spotifyTrackId }
+            .filter {
+                it.spotifyTrackId == trackId ||
+                    cacheMatchesTrack(it.title, it.artist, it.durationMs, title, artist, durationMs)
+            }
+
+        val hit = combined
             .sortedWith(
-                compareByDescending<LyricCacheEntity> { it.fetchStatus == "success" }
+                compareByDescending<LyricCacheEntity> { it.fetchStatus == "success" && !it.syncedLyrics.isNullOrEmpty() }
+                    .thenByDescending { it.source == "manual" || isUserPick(it) }
+                    .thenByDescending { cacheMatchesPreference(it.syncedLyrics, preferWords) }
+                    .thenByDescending { isReusableNonLrcCache(it) }
                     .thenByDescending { it.confidenceScore }
             )
             .firstOrNull()
             ?: return@withContext null
-        Log.i(TAG, "Cache title fallback hit: ${hit.spotifyTrackId} -> $trackId (source=${hit.source})")
-        if (hit.spotifyTrackId != trackId && isSpotifyTrackId(trackId)) {
-            val copy = hit.copy(spotifyTrackId = trackId)
-            cacheDao.upsert(copy)
-            copy
-        } else {
-            hit
+
+        if (hit.spotifyTrackId != trackId) {
+            Log.i(TAG, "Cache title fallback hit: ${hit.spotifyTrackId} -> $trackId (source=${hit.source})")
+            if (isSpotifyTrackId(trackId) && hit.fetchStatus == "success") {
+                val copy = hit.copy(spotifyTrackId = trackId)
+                cacheDao.upsert(copy)
+                return@withContext copy
+            }
         }
+        hit
     }
 
     /**

@@ -86,7 +86,7 @@ Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Flui
 
 ### Translation and Chinese script
 
-- On-device ML Kit translation; shipped translations (NetEase) shown per line.
+- Translations shipped with the lyrics (NetEase, QQ Music, TTML) are shown per line. Other lines are sent from your device to Google Translate's web endpoint when online, with on-device ML Kit as the fallback; this happens only while translation is on.
 - In Chinese UI locales you choose (in onboarding and Settings) whether Traditional/Simplified conversion replaces the lyrics in place or appears below them.
 
 ### Battery
@@ -226,6 +226,7 @@ Many vendor ROMs (ColorOS, MIUI/HyperOS, OriginOS, MagicOS, etc.) aggressively k
 - **2026-10**: Multi-page onboarding for lyric sources, word/line preference with animated examples, and caching. Unofficial sources (NetEase, QQ Music, Kugou) are on by default and can be disabled. Copyright notice appears before cache-related screens.
   - Settings can prefer word-by-word or line-by-line lyrics.
   - Fixed: stale lyrics when mobile data isn't allowed; missing candidates on the correction screen; offset residue after source changes; Spotify authorization error text; Kugou results cancelled too early; compound credit lines; doubled glyphs on wrapped word-timed lines.
+- **2026-12** (v2.0.0): Material 3 redesign with light/dark and dynamic colour; better translation, overlapping duets and background vocals; more reliable QQ Music and Kugou search and faster playlist pre-caching; cover size slider; fixed lyrics freezing in the background and covers flickering.
 
 ---
 
@@ -264,7 +265,7 @@ app/src/main/java/com/example/spotifylyricsproxy/
 | Async | Kotlin Coroutines + Flow |
 | Background | Foreground service + WorkManager |
 | Images | Coil |
-| Translation | ML Kit (on-device translation and language ID) |
+| Translation | Google Translate web endpoint when online; ML Kit (on-device translation and language ID) |
 | Spotify | Spotify Android SDK (App Remote + Auth) + Web API |
 
 ---

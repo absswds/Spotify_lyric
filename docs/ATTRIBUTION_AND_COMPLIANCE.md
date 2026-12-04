@@ -28,6 +28,7 @@ The application may store data locally on the user's device for its cache featur
 | Kugou adapter | Optional on-device lyric lookup (word-timed KRC) | Same boundary as NetEase and QQ Music. |
 | Musixmatch, Spotify's own lyrics | Not used | Musixmatch's full/synced lyrics need a paid commercial license (the free API tier returns only part of each lyric); Spotify's lyric API is private. |
 | Google ML Kit | On-device language identification and translation | A translation does not remove the copyright or contractual restrictions applicable to the source lyric. |
+| Google Translate web endpoint (`translate.googleapis.com`) | Optional device-direct batch translation when online (with on-device ML Kit fallback) | Sent directly from the user's device only when translation is enabled; no proxy or central translation cache is hosted. Same source-lyric rights apply. |
 
 ### Unofficial providers: notice and opt-out
 
