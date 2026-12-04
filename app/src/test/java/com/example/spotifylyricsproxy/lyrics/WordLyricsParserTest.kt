@@ -118,10 +118,38 @@ class WordLyricsParserTest {
         assertFalse(lines[0].isBackgroundVocal)
         assertEquals("Main line", lines[0].text)
         assertTrue(lines[1].isBackgroundVocal)
+        assertFalse(lines[1].isSecondaryVoice)
         assertEquals(11000L, lines[1].startMs)
         assertEquals(14000L, lines[1].endMs)
         assertEquals("(Ooh yeah)", lines[1].text)
         assertEquals(2, lines[1].words.size)
         assertEquals("（哦耶）", lines[1].translation)
+    }
+
+    @Test
+    fun `TTML starting with v1000 keeps v1 and v2 on opposite sides`() {
+        val ttmlGroupFirst = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="1.000" end="4.000" ttm:agent="v1000">
+                  <span begin="1.000" end="4.000">All together</span>
+                </p>
+                <p begin="5.000" end="8.000" ttm:agent="v1">
+                  <span begin="5.000" end="8.000">Singer one</span>
+                </p>
+                <p begin="9.000" end="12.000" ttm:agent="v2">
+                  <span begin="9.000" end="12.000">Singer two</span>
+                </p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val lines = LrcParser.parse(ttmlGroupFirst)
+        assertEquals(3, lines.size)
+        assertTrue(lines[0].isGroupVocal)
+        assertFalse(lines[0].isSecondaryVoice)
+        assertFalse(lines[1].isGroupVocal)
+        assertFalse(lines[1].isSecondaryVoice)
+        assertFalse(lines[2].isGroupVocal)
+        assertTrue(lines[2].isSecondaryVoice)
     }
 }

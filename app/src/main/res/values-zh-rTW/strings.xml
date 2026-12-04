@@ -107,6 +107,7 @@
     <string name="lyric_settings_dim_medium">中</string>
     <string name="lyric_settings_dim_high">高</string>
     <string name="lyric_settings_cover_size">封面大小</string>
+    <string name="lyric_settings_show_next_up">顯示下一首歌曲</string>
     <string name="lyric_settings_align_center">居中</string>
     <string name="lyric_settings_align_left">靠左</string>
     <string name="lyric_settings_done">完成</string>

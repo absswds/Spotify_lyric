@@ -12,7 +12,9 @@ data class LrcLine(
     /** Translation shipped with the lyrics (NetEase tlyric, TTML translation); simplified Chinese. */
     val translation: String? = null,
     /** True for TTML background vocals (`ttm:role="x-bg"`). */
-    val isBackgroundVocal: Boolean = false
+    val isBackgroundVocal: Boolean = false,
+    /** True for chorus / ensemble lines (TTML ttm:agent="v1000" or LRC group labels). */
+    val isGroupVocal: Boolean = false
 )
 
 data class LyricWord(

@@ -1,29 +1,32 @@
+<div align="center">
+
 # Lyrics Card
 
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![API](https://img.shields.io/badge/API-26%2B-brightgreen.svg)](https://developer.android.com/about/versions/oreo)
-[![Spotify](https://img.shields.io/badge/Spotify-Android%20Remote-green.svg)](https://developer.spotify.com/documentation/android)
+Real-time synced Spotify lyrics in Android's native **MediaStyle notification**, **control-center card**, **lock screen**, and vendor **"island" capsules** — paired with an Apple Music / Lyricify-style player featuring word-by-word sweep and simultaneous duet, harmony, and chorus display. **No root, no modified Spotify.**
 
-**A lyrics app made for Spotify on Android. Using a standard Android media session and MediaStyle notification, it puts real-time synced lyrics into the system's live media surfaces (the media notification / control-center card, the lock screen, and vendor "island" / capsule-style live activities) and adds a polished Apple Music / Lyricify-style lyric player. No root, no modified Spotify.**
+[![Release](https://img.shields.io/github/v/release/absswds/Spotify_lyric?style=flat-square&logo=github)](https://github.com/absswds/Spotify_lyric/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/absswds/Spotify_lyric/android.yml?style=flat-square&logo=githubactions&label=build)](https://github.com/absswds/Spotify_lyric/actions/workflows/android.yml)
+[![API](https://img.shields.io/badge/Android-API%2026%2B-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/about/versions/oreo)
+[![Spotify](https://img.shields.io/badge/Spotify-Android%20Remote-1DB954?style=flat-square&logo=spotify&logoColor=white)](https://developer.spotify.com/documentation/android)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue?style=flat-square)](LICENSE)
 
 **English** · [简体中文](README-zh.md) · [繁體中文](README-zh-TW.md) · [日本語](README-ja.md)
 
-> ⚠️ **Copyright notice:** lyrics belong to their writers and publishers. NetEase, QQ Music and Kugou are non-public endpoints, and using or caching their lyrics **may raise copyright and terms-of-service issues**. Viewing them on your own phone while you listen is generally low risk; **do not share, export or publish cached lyrics, or use them commercially**. See [Content sources and compliance](#content-sources--compliance) (not legal advice).
+[Preview](#preview) · [Features](#features) · [Quick Start](#quick-start) · [Permissions](#permissions) · [FAQ](#faq--troubleshooting) · [Architecture](#architecture) · [Compliance](#content-sources--compliance)
 
-> 💳 **Playback control needs Spotify Premium:** Spotify documents that its playback-control endpoints (pause, skip, seek…) [only work for Premium users](https://developer.spotify.com/documentation/web-api/reference/skip-users-playback-to-next-track), and on Free mobile [Smart Shuffle is always on](https://support.spotify.com/us/article/shuffle-play/) with [limited skips](https://support.spotify.com/us/article/your-premium-benefits/). With a Free account, this app's play, skip, seek, shuffle and repeat buttons may do nothing, but lyrics still show.
-
-[Features](#features) · [Quick Start](#quick-start) · [Permissions](#permissions) · [Update Log](#update-log) · [Architecture](#architecture) · [Credits](#credits) · [Content Sources & Compliance](#content-sources--compliance) · [Disclaimer](#disclaimer)
+</div>
 
 ---
 
-## Features
+> [!WARNING]
+> **Copyright notice:** Unofficial sources (NetEase, QQ Music, Kugou) are for personal listening only—do not share, export, publish, or use cached lyrics commercially. See [Content Sources & Compliance](#content-sources--compliance) (not legal advice).
 
-### Live media surfaces
+> [!IMPORTANT]
+> **Playback control needs Spotify Premium:** [Play/skip/seek controls](https://developer.spotify.com/documentation/web-api/reference/skip-users-playback-to-next-track) only work for Premium accounts (Free mobile uses [Smart Shuffle](https://support.spotify.com/us/article/shuffle-play/) with [limited skips](https://support.spotify.com/us/article/your-premium-benefits/)), though lyrics still show.
 
-- The current lyric line appears in the native MediaStyle notification, the control-center media card, the lock screen, and vendor "island" / capsule-style live activities that read media sessions.
-- When Spotify pushes its own session back to the top slot (track change, resume, playback moving back from another device, after another app's audio, after Spotify restarts), the app takes the top slot back automatically.
+---
 
-Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Fluid Cloud (流体云) work best.
+## Preview
 
 <p align="center">
   <img src="docs/images/player.gif" alt="Player" width="520">
@@ -33,103 +36,100 @@ Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Flui
   <img src="docs/images/lockscreen-media-card.jpg" alt="Lock screen media card" width="260">
 </p>
 
-<sub>Song in the screenshots: [Code Monkey](https://www.jonathancoulton.com/2006/04/14/thing-a-week-29-code-monkey) by Jonathan Coulton, licensed under [CC BY-NC 3.0](https://creativecommons.org/licenses/by-nc/3.0/); album art and lyrics belong to their rights holders.</sub>
+<p align="center">
+  <sub>Song in the screenshots: <a href="https://www.jonathancoulton.com/2006/04/14/thing-a-week-29-code-monkey">Code Monkey</a> by Jonathan Coulton, licensed under <a href="https://creativecommons.org/licenses/by-nc/3.0/">CC BY-NC 3.0</a>; album art and lyrics belong to their rights holders.</sub>
+</p>
 
-> The author only has a few (ColorOS) devices and can't test many ROMs. If you're interested, or it misbehaves on another vendor's OS (MIUI/HyperOS, OriginOS, MagicOS, One UI, etc.), please [open an issue](https://github.com/absswds/Spotify_lyric/issues) or send a PR.
+> [!NOTE]
+> Tested mainly on OPPO ColorOS, where the lock-screen island (锁屏岛) and Fluid Cloud (流体云) work best. The author only has a few ColorOS devices and can't test many ROMs — if it misbehaves on another vendor's OS (MIUI/HyperOS, OriginOS, MagicOS, One UI, etc.), please [open an issue](https://github.com/absswds/Spotify_lyric/issues) or send a PR.
 
-### Player
+---
 
-- Mesh-gradient background sampled from the cover.
-- Word-by-word sweep with lift when real word timing exists (TTML / YRC / QRC / KRC); whole-line highlight otherwise.
-- Distance blur and dimming, spring scrolling.
-- Intro countdown dots and mid-song interlude dots (gaps of 6 s or more).
-- Duet lines on opposite sides, with overlapping lines highlighted together and background vocals in smaller type (when the lyrics mark them); translations under each line.
-- Rolling, blurred time digits; marquee for long titles and albums.
-- Layouts: phone portrait, landscape (Lyricify-like left block with cover, title, translate and menu buttons, progress, transport), tablet portrait, and split screen.
-- Adjustable cover size (a slider, in every layout) and lyric line spacing.
+## Features
 
-### Lyric sources
+### Live Media Surfaces
+
+- **System-wide live lyrics**: Displays the current lyric line in the native MediaStyle notification, control-center media card, lock screen, and vendor "island" / capsule-style live activities that read media sessions.
+- **Automatic top-slot reclaim**: When Spotify pushes its own session back to the top slot (track change, resume, playback moving back from another device, after another app's audio, or after Spotify restarts), the app takes the top slot back automatically.
+
+### Immersive Lyric Player & Word-by-Word Vocal Sync
+
+- **Word-by-word sweep with lift**: Smooth per-word sweep and lift animation when real word timing exists (TTML / YRC / QRC / KRC); clean whole-line highlight otherwise.
+- **Simultaneous multi-track vocal layout**:
+  - **Duet separation**: Lead singers are split cleanly onto opposite sides (left / right), never crowded onto the same side.
+  - **Background vocals & harmonies**: Harmonies (e.g. TTML `x-bg`) appear in smaller type on the opposite side of their lead singer, highlighting in sync with the main line.
+  - **Chorus / ensemble lines**: Group sections (`v1000` or chorus labels) center cleanly, with overlapping lines highlighted simultaneously.
+- **Apple Music / Lyricify-inspired polish**: Mesh-gradient background sampled from cover art, distance blur and dimming, spring scrolling, intro countdown dots, mid-song interlude dots (gaps of 6 s or more), rolling blurred time digits, and marquee for long titles and albums.
+- **Flexible layouts & customization**: Phone portrait, landscape (Lyricify-like left block with cover, title, translate and menu buttons, progress, and transport), tablet portrait, and split screen; adjustable cover size (slider in every layout), lyric line spacing, and an option to hide the "next track" line.
+
+### Multi-Source Lyric Engine & Offsets
 
 | Source | Notes |
 |--------|-------|
-| AMLL TTML DB | Exact match by Spotify track id; word timing, duets |
+| AMLL TTML DB | Exact match by Spotify track ID; word timing, duets, background vocals |
 | NetEase Cloud Music | YRC word timing + translation |
 | QQ Music | QRC word timing, LRC fallback + translation |
 | Kugou | KRC word timing |
 | LRCLIB | Default source |
 
-- All sources are searched in parallel, finishing early once a good enough result is in.
-- Candidates are scored on title / artist / duration match and cross-checked for timing agreement between sources. The onboarding and Settings let you prefer word-by-word or line-by-line lyrics; the selected timing type is preferred when choosing a match.
-- Low-confidence matches are not shown (a same-title song by another artist is worse than no lyrics).
-- Manual search / correction and manual `.lrc` import.
+- **Parallel consensus matching**: All sources are searched in parallel with early exit once a strong match is found. Candidates are scored on title / artist / duration and cross-checked for timing agreement; onboarding and Settings let you prefer word-by-word or line-by-line timing.
+- **Quality guardrails & manual tools**: Low-confidence matches are suppressed (a wrong song is worse than no lyrics). Includes manual search / correction and manual `.lrc` import.
+- **Granular offsets**: Saved per song and per lyric source (each source's timing adjusts separately), plus a global offset in Settings.
 
-### Offset
+### Offline, Caching & Spotify Connect
 
-- Saved per song and per lyric source (each source's timing is adjusted separately).
-- Plus a global offset in Settings.
+- **Offline & consent-gated cache**: LRCLIB, AMLL, and manual lyrics are cached offline; unofficial sources stay in memory unless you consent in onboarding or Settings (never shared or exported). When App Remote can't connect, the app reads Spotify's MediaSession via [notification access](#permissions).
+- **Staged playlist pre-caching**: Searches 3 tracks at a time using your word/line preference (including unofficial sources only if caching is allowed), skipping already-cached tracks.
+- **Spotify Connect (other-device sync)**: Follows playback on other devices via the Spotify Web API (`user-read-playback-state`, one [extra authorization](#permissions)), with a toggle to pause/reclaim the media card and hourly token renewal on app open.
+- **Battery friendly**: Releases wake lock when paused and stops the foreground service after 10 min paused.
 
-### Caching and offline
+### Translation, Chinese Script & Material 3
 
-- LRCLIB, AMLL and manual lyrics are cached for offline use.
-- Lyrics from unofficial sources (NetEase, QQ Music, Kugou) are on by default, with a dedicated onboarding page explaining their use and responsibility; turn them off in onboarding or Settings to use LRCLIB and AMLL only. They stay in memory by default and are cached on the device only after you agree in the onboarding guide (changeable in Settings). The cache is for your own viewing; do not share or export it.
-- Playlist pre-caching searches the same sources as playback. It includes NetEase, QQ Music and Kugou only when you allowed caching them; otherwise it uses LRCLIB and AMLL. It searches in stages according to your word/line preference, three tracks at a time, and skips tracks already cached in that format.
-- Offline mode: when App Remote can't connect, the app reads Spotify's own MediaSession through [notification access](#permissions).
+- **Line-by-line translation**: Displays translations shipped with lyrics (NetEase, QQ Music, TTML) or borrowed from another well-matched source with aligned timing. Other lines use Google Translate's web endpoint directly from your device when online, with on-device ML Kit as fallback (only when translation is enabled; ML Kit downloads a language pack on first use, possibly over mobile data).
+- **Chinese script conversion**: In Chinese UI locales, choose in onboarding or Settings whether Traditional/Simplified conversion replaces lyrics in place or appears below them.
+- **Material 3 & localization**: Light, dark, and follow-system themes with optional Android 12+ dynamic colour, onboarding guide, and 4 UI languages (Simplified Chinese, Traditional Chinese, English, Japanese).
 
-### Playback on another device (Spotify Connect)
-
-- When playing on another device, the phone's Spotify often keeps reporting a stale paused state, so the app follows the Spotify Web API instead (`GET /v1/me/player`, scope `user-read-playback-state`, one [extra authorization](#permissions)).
-- Polls every 5 s while another device plays; backs off up to 2 min when nothing is playing.
-- The menu shows "Syncing another device".
-- While following another device, the app keeps an inaudible audio stream open (no audio focus, so other apps aren't interrupted). Otherwise the silent phone lets ColorOS freeze the app and the media card stops updating.
-- With **Follow and control other devices** off in Settings, the app shows paused while another device plays, so the media card stops showing those lyrics. When playback returns to the phone, it takes the media card back.
-- The token lasts one hour and is renewed when you open the app.
-
-### Translation and Chinese script
-
-- Translations shipped with the lyrics (NetEase, QQ Music, TTML) are shown per line. Other lines are sent from your device to Google Translate's web endpoint when online, with on-device ML Kit as the fallback; this happens only while translation is on. If the chosen lyrics have no translation, one from another well-matched source is used when its timing lines up. ML Kit downloads a language pack on first use, which may happen over mobile data.
-- In Chinese UI locales you choose (in onboarding and Settings) whether Traditional/Simplified conversion replaces the lyrics in place or appears below them.
-
-### Battery
-
-- Wake lock released while paused; the foreground service stops after 10 min paused and asks Android to stop Spotify too.
-- Web API polling backs off; the UI copy stops polling in the background.
-
-### Other
-
-- Onboarding guide.
-- 4 UI languages (Simplified Chinese, Traditional Chinese, English, Japanese).
-- Material 3 interface with light, dark and follow-system themes, plus optional dynamic colour on Android 12+.
-
-### Known limits
-
-- ColorOS only: "Hans" may freeze the app a few seconds after Spotify pauses (not while following another device, see above). While frozen it misses Spotify's resume and can't handle media-card buttons; opening the app thaws it.
-- Playback control through App Remote (skip etc.) needs Spotify Premium.
-- The Web API token needs hourly renewal, which requires opening the app.
+> [!NOTE]
+> **Known limits:**
+> - **ColorOS only**: "Hans" may freeze the app a few seconds after Spotify pauses (not while following another device). While frozen it misses Spotify's resume and can't handle media-card buttons; opening the app thaws it.
+> - **Spotify Premium**: Playback control through App Remote (skip, seek, etc.) requires Spotify Premium.
+> - **Web API token**: Needs hourly renewal, which requires opening the app.
 
 ---
 
 ## Quick Start
 
-### Prebuilt APK or build it yourself
+### Download Prebuilt APK
 
-The APK on the [Releases](https://github.com/absswds/Spotify_lyric/releases) page uses the maintainer's Spotify app, which is in Spotify's development mode. Development mode lets **at most 5 allow-listed accounts** use the Web API, so for almost everyone the prebuilt APK works **without** the Web API:
+Download the latest APK from [Releases](https://github.com/absswds/Spotify_lyric/releases).
+
+The prebuilt APK uses the maintainer's Spotify app, which is in Spotify's development mode (**at most 5 allow-listed accounts** can use the Web API). For almost everyone, the prebuilt APK works **without** the Web API:
 
 | Works with the prebuilt APK | Needs the Web API (allow-listed account, or your own build) |
 |---|---|
-| Synced lyrics in the player, notification, media card, lock screen and capsules | Following and controlling playback on another device (Spotify Connect) |
+| Synced lyrics in the player, notification, media card, lock screen, and capsules | Following and controlling playback on another device (Spotify Connect) |
 | Playback control through the phone's Spotify (Premium) | Playlist lyric pre-caching |
 | Lyric search, correction, offsets, translation, cache, offline mode | Fetching the next song's lyrics in advance |
 
-For every feature, build the app with your own Client ID (below); your own Spotify app has no such limit for your own account.
+For every feature, build the app with your own Client ID below—your own Spotify app has no such limit for your own account.
 
-### Prerequisites
+### First Run
+
+1. Open the app and follow the onboarding guide ([notification permission](#permissions), [notification access](#permissions), Chinese script option, etc.).
+2. Tap **Connect Spotify** and [authorize](#permissions) in Spotify.
+3. Play any song. Lyrics appear in the player, the notification, and the media card.
+
+<details>
+<summary><b>Build from Source (All Features / Own Client ID)</b></summary>
+
+#### Prerequisites
 
 - **JDK 17**
-- **Android SDK** (compileSdk 35, minSdk 26)
+- **Android SDK** (`compileSdk` 35, `minSdk` 26)
 - **Spotify app** installed and signed in
 - A Client ID from an app registered on the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard)
 
-### Getting a Client ID
+#### Getting a Client ID
 
 1. Open the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and sign in.
 2. Click **Create App** and fill in:
@@ -146,11 +146,9 @@ For every feature, build the app with your own Client ID (below); your own Spoti
 
 3. Click **Save** and copy the **Client ID** at the top.
 
-> Spotify verifies the package name and signing SHA-1. A debug APK built on another machine has a different key: installing over it fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and Spotify rejects the connection. Register your release certificate's SHA-1 too before publishing.
+> Spotify verifies the package name and signing SHA-1. A debug APK built on another machine has a different key: installing over it fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and Spotify rejects the connection. Register your release certificate's SHA-1 too before publishing. The Client ID is embedded in the APK and is not a secret, but don't commit it to a public repo.
 
-> The Client ID is embedded in the APK and is not a secret, but don't commit it to a public repo.
-
-### Building from source
+#### Building from source
 
 ```bash
 git clone https://github.com/absswds/Spotify_lyric.git
@@ -174,19 +172,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 > Without `spotify.client.id` the build still succeeds but bakes in `MISSING_CLIENT_ID`, and App Remote / auth silently fail. Close Android Studio before building from the command line.
 
-### First run
-
-1. Open the app and follow the onboarding guide ([notification permission](#permissions), [notification access](#permissions), Chinese script option, etc.).
-2. Tap **Connect Spotify** and [authorize](#permissions) in Spotify.
-3. Play any song. Lyrics appear in the player, the notification and the media card.
-
-See [Permissions](#permissions) for what each one is for.
+</details>
 
 ### Permissions
 
 | Permission / authorization | Why | Required? |
 |----------------------------|-----|-----------|
-| Notification permission (Android 13+) | Shows lyrics in the notification, media card, lock screen and capsules | Required on Android 13+, or no lyrics appear in the notification |
+| Notification permission (Android 13+) | Shows lyrics in the notification, media card, lock screen, and capsules | Required on Android 13+, or no lyrics appear in the notification |
 | Spotify authorization (App Remote) | Connects to Spotify to read the current track and position and control playback | Required |
 | Notification access | Offline mode: when App Remote can't connect, reads Spotify's own media session (track, artwork, controls); it does not read notification content | Optional |
 | Spotify Web API authorization (`user-read-playback-state`) | Syncs playback on another device (Spotify Connect); requested once the first time you play elsewhere; the token lasts one hour and renews when you open the app | Optional |
@@ -195,15 +187,24 @@ See [Permissions](#permissions) for what each one is for.
 
 ### Keeping it alive in the background (vendor ROMs)
 
-Many vendor ROMs (ColorOS, MIUI/HyperOS, OriginOS, MagicOS, etc.) aggressively kill background apps. If lyrics stop updating after a while:
+<details>
+<summary><b>Click to expand vendor ROM background keep-alive steps (ColorOS, MIUI/HyperOS, OriginOS, MagicOS)</b></summary>
+
+Many vendor ROMs aggressively kill background apps. If lyrics stop updating after a while:
 
 1. **[Disable battery optimization](#permissions)**: Settings → Battery → this app → Don't optimize / allow full background activity (names vary by ROM).
 2. **[Allow auto-start / 关联启动 for Spotify](#permissions)**: otherwise a force-stopped Spotify can't be woken. These vendor screens are signature-protected, so the app can only open the app-details page; you have to enable it yourself.
 3. **Lock the app** in the recent-apps screen.
 
-> **ColorOS only**: even with all of the above, ColorOS "Hans" may still freeze the app 5 to 20 s after Spotify pauses. Check with `adb logcat | grep OplusHans`; opening the app thaws it.
+> [!NOTE]
+> **ColorOS only**: Even with all of the above, ColorOS "Hans" may still freeze the app 5 to 20 s after Spotify pauses. Check with `adb logcat | grep OplusHans`; opening the app thaws it.
+
+</details>
 
 ### FAQ / Troubleshooting
+
+<details>
+<summary><b>Click to expand common issues & fixes</b></summary>
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
@@ -217,23 +218,49 @@ Many vendor ROMs (ColorOS, MIUI/HyperOS, OriginOS, MagicOS, etc.) aggressively k
 | No lyrics offline | No [notification access](#permissions), or the song was never cached | Grant notification access; offline shows cached lyrics only |
 | "Low confidence", no lyrics shown | No candidate matched well enough | Search manually from the menu or import an `.lrc` |
 
+</details>
+
 ---
 
 ## Update Log
 
-- **2026-07**: Initial release. App Remote connection, LRCLIB lyrics, Room cache, MediaSession, foreground notification, playlist pre-caching, lyric correction; manual `.lrc` import, translation target language, Japanese UI.
-- **2026-08**: Offline mode (reads Spotify's MediaSession via notification access); LRCLIB became the default source; Apple Music-style player, word-by-word lyrics, onboarding, media-card priority.
-- **2026-10**: Media card lyrics keep moving while another device plays; the media card is released when following is off and reclaimed when playback returns to the phone; fixed clipped apostrophes on wrapped lines.
+- **2026-12** (**v2.0.1**): Improved multi-vocal lyric layout (duets split left/right, background vocals `x-bg` sit opposite their lead singer in smaller type, chorus/ensemble lines `v1000` and LRC group labels center cleanly, and fixed TTML tracks starting with `v1000` crowding `v1`/`v2` onto the same side); added a setting to show or hide the "next track" line on the player.
+- **2026-12** (**v2.0.0**): Material 3 redesign with light/dark and dynamic colour; better translation, overlapping duets, and background vocals; more reliable QQ Music and Kugou search and faster playlist pre-caching; cover size slider; fixed lyrics freezing in the background and covers flickering.
+
+<details>
+<summary><b>Earlier releases (2026-07 – 2026-10)</b></summary>
+
 - **2026-10**: Multi-page onboarding for lyric sources, word/line preference with animated examples, and caching. Unofficial sources (NetEase, QQ Music, Kugou) are on by default and can be disabled. Copyright notice appears before cache-related screens.
   - Settings can prefer word-by-word or line-by-line lyrics.
   - Fixed: stale lyrics when mobile data isn't allowed; missing candidates on the correction screen; offset residue after source changes; Spotify authorization error text; Kugou results cancelled too early; compound credit lines; doubled glyphs on wrapped word-timed lines.
-- **2026-12** (v2.0.0): Material 3 redesign with light/dark and dynamic colour; better translation, overlapping duets and background vocals; more reliable QQ Music and Kugou search and faster playlist pre-caching; cover size slider; fixed lyrics freezing in the background and covers flickering.
+- **2026-10**: Media card lyrics keep moving while another device plays; the media card is released when following is off and reclaimed when playback returns to the phone; fixed clipped apostrophes on wrapped lines.
+- **2026-08**: Offline mode (reads Spotify's MediaSession via notification access); LRCLIB became the default source; Apple Music-style player, word-by-word lyrics, onboarding, media-card priority.
+- **2026-07**: Initial release. App Remote connection, LRCLIB lyrics, Room cache, MediaSession, foreground notification, playlist pre-caching, lyric correction; manual `.lrc` import, translation target language, Japanese UI.
+
+</details>
 
 ---
 
 ## Architecture
 
-```
+### Tech stack
+
+| Component | Stack |
+|-----------|-------|
+| UI | Jetpack Compose + Material 3 |
+| Architecture | MVVM + Repository |
+| Database | Room |
+| Network | Retrofit + OkHttp + Gson |
+| Async | Kotlin Coroutines + Flow |
+| Background | Foreground service + WorkManager |
+| Images | Coil |
+| Translation | Google Translate web endpoint when online; ML Kit (on-device translation and language ID) |
+| Spotify | Spotify Android SDK (App Remote + Auth) + Web API |
+
+<details>
+<summary><b>Package structure & sync pipeline details</b></summary>
+
+```text
 app/src/main/java/com/example/spotifylyricsproxy/
 ├── core/                Settings and data models
 ├── database/            Room database, DAOs, entities
@@ -252,22 +279,11 @@ app/src/main/java/com/example/spotifylyricsproxy/
 
 - **One pipeline, two consumers**: `LyricsForegroundService` owns lyric sync (clock, `updatePosition()`, searching on track change) and publishes the notification and media session. `PlaybackViewModel` reads the same `LyricsRepository` for the UI and doesn't drive sync.
 - **Playback state**: `SpotifyRemoteRepository` wraps App Remote, falls back to Spotify's system MediaSession when it can't connect, and follows the Web API while another device plays.
-- **Lyric formats**: TTML, YRC, LRC and others share one text field; `LrcParser` detects the format from the content, so a new format needs no database change.
-- **Media-card priority**: the system puts the session that most recently transitioned into playing at the top. About 1.2 s after Spotify changes track or resumes, `MediaSessionController` briefly flips the lyric session to paused and back to playing so it returns to the top.
+- **Lyric formats**: TTML, YRC, LRC, and others share one text field; `LrcParser` detects the format from the content, so a new format needs no database change.
+- **Media-card priority**: The system puts the session that most recently transitioned into playing at the top. About 1.2 s after Spotify changes track or resumes, `MediaSessionController` briefly flips the lyric session to paused and back to playing so it returns to the top.
+- **Other-device keep-alive & polling**: While following Spotify Connect (`GET /v1/me/player`), the app polls every 5 s (backing off up to 2 min when idle, and stopping UI polling in the background) and plays an inaudible audio stream without audio focus so ColorOS does not freeze the silent phone.
 
-### Tech stack
-
-| Component | |
-|-----------|-|
-| UI | Jetpack Compose + Material 3 |
-| Architecture | MVVM + Repository |
-| Database | Room |
-| Network | Retrofit + OkHttp + Gson |
-| Async | Kotlin Coroutines + Flow |
-| Background | Foreground service + WorkManager |
-| Images | Coil |
-| Translation | Google Translate web endpoint when online; ML Kit (on-device translation and language ID) |
-| Spotify | Spotify Android SDK (App Remote + Auth) + Web API |
+</details>
 
 ---
 
@@ -276,9 +292,9 @@ app/src/main/java/com/example/spotifylyricsproxy/
 This project uses or draws on the following projects. Thanks to their authors.
 
 | Project | Used for | License |
-|---|---|---|
-| [Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper) | NetEase, QQ Music and Kugou request parameters, and QRC/KRC decryption and parsing: `QrcDecrypter.kt`, `QrcConverter.kt` and `KrcDecoder.kt` are ported from it, and each file names its source | Apache-2.0 |
-| [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) | Word-timed TTML lyrics looked up by Spotify track id | Contributors' own work CC0-1.0; lyric text belongs to its rights holders |
+|---------|----------|---------|
+| [Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper) | NetEase, QQ Music, and Kugou request parameters, and QRC/KRC decryption and parsing: `QrcDecrypter.kt`, `QrcConverter.kt`, and `KrcDecoder.kt` are ported from it, and each file names its source | Apache-2.0 |
+| [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) | Word-timed TTML lyrics looked up by Spotify track ID | Contributors' own work CC0-1.0; lyric text belongs to its rights holders |
 | [LRCLIB](https://lrclib.net) | Default line-synced lyric source | Free public API |
 | Apple Music, Lyricify | Visual and motion design reference for the player (countdown dots, blur, rolling time); no code used | — |
 | [Spotify Android SDK](https://developer.spotify.com/documentation/android) / [Web API](https://developer.spotify.com/documentation/web-api) | Playback state, playback control, playlists | Spotify Developer Terms |
@@ -290,19 +306,20 @@ More detail: [`docs/ATTRIBUTION_AND_COMPLIANCE.md`](docs/ATTRIBUTION_AND_COMPLIA
 
 ## Content Sources & Compliance
 
+> [!NOTE]
 > Project documentation, **not legal advice**.
 
-This repository's [Apache-2.0](LICENSE) license covers code, configuration and documentation only. Lyrics (including translations), artwork and metadata remain the property of their rights holders.
+This repository's [Apache-2.0](LICENSE) license covers code, configuration, and documentation only. Lyrics (including translations), artwork, and metadata remain the property of their rights holders.
 
 | Source | Nature | Cache policy |
 |--------|--------|--------------|
 | AMLL TTML DB | Public community database on GitHub; contributors' timing work is CC0-1.0, lyric text still belongs to rights holders | Cached |
 | LRCLIB | Public free API, no key | Cached |
-| NetEase / QQ Music / Kugou | Undocumented, non-public endpoints; availability is not authorization | Session memory only unless you consent to local caching; never proxied, mirrored or exported |
+| NetEase / QQ Music / Kugou | Undocumented, non-public endpoints; availability is not authorization | Session memory only unless you consent to local caching; never proxied, mirrored, or exported |
 | Musixmatch | Not used: full / synced lyrics require a paid commercial license; the free tier only gives 30% of lyrics | — |
 | Spotify private lyric API | Not used | — |
 
-**Personal study and research use**: in China, Article 24(1) of the Copyright Law allows using a published work for personal study, research or appreciation, and many jurisdictions have similar private-use / fair-use exceptions. This lowers the risk of personal use, but it:
+**Personal study and research use**: In China, Article 24(1) of the Copyright Law allows using a published work for personal study, research, or appreciation, and many jurisdictions have similar private-use / fair-use exceptions. This lowers the risk of personal use, but it:
 
 - does **not** cover redistributing lyrics;
 - does **not** override the providers' terms of service.

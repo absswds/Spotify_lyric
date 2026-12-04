@@ -24,6 +24,7 @@ object LyricDisplayPreferences {
     private const val KEY_COVER_SIZE_LEGACY = "cover_size"
     private const val KEY_COVER_SCALE = "cover_scale"
     private const val KEY_LINE_SPACING = "line_spacing"
+    private const val KEY_SHOW_NEXT_UP = "show_next_up"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -67,6 +68,10 @@ object LyricDisplayPreferences {
     val chineseConvertMode: State<String> = _chineseConvertMode
 
 
+    /** The "Next: title · artist" line on the player. */
+    private val _showNextUp = mutableStateOf(true)
+    val showNextUp: State<Boolean> = _showNextUp
+
     fun init(context: Context) {
         if (prefs != null) return
         synchronized(this) {
@@ -88,6 +93,7 @@ object LyricDisplayPreferences {
             }
             _coverScale.value = p.getFloat(KEY_COVER_SCALE, legacyCover).coerceIn(0f, 1f)
             _lineSpacing.value = p.getFloat(KEY_LINE_SPACING, 10f)
+            _showNextUp.value = p.getBoolean(KEY_SHOW_NEXT_UP, true)
             prefs = p
         }
     }
@@ -108,6 +114,11 @@ object LyricDisplayPreferences {
         val clamped = valueDp.coerceIn(0f, 30f)
         if (persist) prefs?.edit()?.putFloat(KEY_LINE_SPACING, clamped)?.apply()
         _lineSpacing.value = clamped
+    }
+
+    fun setShowNextUp(value: Boolean) {
+        prefs?.edit()?.putBoolean(KEY_SHOW_NEXT_UP, value)?.apply()
+        _showNextUp.value = value
     }
 
     fun setAlignment(value: String) {

@@ -82,6 +82,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import com.example.spotifylyricsproxy.ui.common.MaterialSwitch
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.offset
 import androidx.compose.animation.animateColorAsState
@@ -277,7 +278,7 @@ fun PlaybackScreen(
         detectedLyricsLang = detectedLyricsLang,
         playbackOptions = playbackOptions,
         isSpotifyInstalled = isSpotifyInstalled,
-        nextUp = nextTrack?.let { t -> listOf(t.name, t.artists.firstOrNull()?.name.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ") }
+        nextUp = nextTrack?.takeIf { LyricDisplayPreferences.showNextUp.value }?.let { t -> listOf(t.name, t.artists.firstOrNull()?.name.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ") }
     )
     val actions = PlayerActions(
         onSeek = viewModel::seekTo,
@@ -1471,6 +1472,19 @@ private fun LyricDisplaySettingsSheet(
                         onValueChange = { LyricDisplayPreferences.setCoverScale(it, persist = false) },
                         onValueChangeFinished = { LyricDisplayPreferences.setCoverScale(LyricDisplayPreferences.coverScale.value, persist = true) },
                         valueRange = 0f..1f
+                    )
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(R.string.lyric_settings_show_next_up),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MaterialSwitch(
+                        checked = LyricDisplayPreferences.showNextUp.value,
+                        onCheckedChange = LyricDisplayPreferences::setShowNextUp
                     )
                 }
 

@@ -127,12 +127,14 @@ object LrcParser {
         if (inlineLabels.isEmpty() && lines.none { SPEAKER_LABEL.matches(it.text) }) return lines
         var main: String? = null
         var current: String? = null
+        var isGroup = false
         val out = ArrayList<LrcLine>(lines.size)
         for (line in lines) {
             val label = SPEAKER_LABEL.matchEntire(line.text)?.groupValues?.get(1)?.trim()
             if (label != null) {
                 val key = label.lowercase()
-                current = if (key in GROUP_LABELS) null else key
+                isGroup = key in GROUP_LABELS
+                current = if (isGroup) null else key
                 if (main == null && current != null) main = current
                 continue
             }
@@ -140,11 +142,12 @@ object LrcParser {
             val inline = INLINE_LABEL.find(line.text)
             val inlineKey = inline?.groupValues?.get(1)?.trim()?.lowercase()
             if (inline != null && inlineKey in inlineLabels) {
-                current = if (inlineKey in GROUP_LABELS) null else inlineKey
+                isGroup = inlineKey in GROUP_LABELS
+                current = if (isGroup) null else inlineKey
                 if (main == null && current != null) main = current
                 l = stripPrefix(line, inline.value.length)
             }
-            out.add(l.copy(isSecondaryVoice = current != null && current != main))
+            out.add(l.copy(isSecondaryVoice = current != null && current != main, isGroupVocal = isGroup))
         }
         return out
     }
@@ -256,12 +259,13 @@ object LrcParser {
             val begin = parseTime(p.getAttribute("begin")) ?: continue
             val end = parseTime(p.getAttribute("end"))
             val agent = p.getAttribute("ttm:agent").ifEmpty { null }
-            if (mainAgent == null) mainAgent = agent
+            val isGroup = agent == "v1000"
+            if (mainAgent == null && agent != null && !isGroup) mainAgent = agent
 
             val words = mutableListOf<LyricWord>()
             val plainSegments = StringBuilder()
             var translation: String? = blockTranslations[p.getAttribute("itunes:key")]
-            val secondary = agent != null && agent != mainAgent && agent != "v1000"
+            val secondary = agent != null && !isGroup && agent != mainAgent
             val bgLines = mutableListOf<LrcLine>()
             val children = p.childNodes
             for (c in 0 until children.length) {
@@ -322,15 +326,19 @@ object LrcParser {
                                         val bgEnd = parseTime(node.getAttribute("end"))
                                             ?: bgWords.lastOrNull()?.endMs
                                             ?: end
+                                        val bgAgent = node.getAttribute("ttm:agent").ifEmpty { agent }
+                                        val bgGroup = bgAgent == "v1000"
+                                        val bgSecondary = bgAgent != null && !bgGroup && bgAgent != mainAgent
                                         bgLines.add(
                                             LrcLine(
                                                 startMs = bgBegin,
                                                 text = bgText,
                                                 words = bgWords.toList(),
                                                 endMs = bgEnd,
-                                                isSecondaryVoice = secondary,
+                                                isSecondaryVoice = bgSecondary,
                                                 translation = bgTranslation,
-                                                isBackgroundVocal = true
+                                                isBackgroundVocal = true,
+                                                isGroupVocal = bgGroup
                                             )
                                         )
                                     }
@@ -363,7 +371,7 @@ object LrcParser {
             val lineText = words.joinToString("") { it.text }.trim()
                 .ifEmpty { plainSegments.toString().replace(WHITESPACE, " ").trim() }
             if (lineText.isEmpty()) continue
-            lines.add(LrcLine(begin, lineText, words.toList(), end, secondary, translation))
+            lines.add(LrcLine(begin, lineText, words.toList(), end, secondary, translation, isGroupVocal = isGroup))
             lines.addAll(bgLines)
         }
         return lines.sortedWith(compareBy<LrcLine> { it.startMs }.thenBy { it.isBackgroundVocal })

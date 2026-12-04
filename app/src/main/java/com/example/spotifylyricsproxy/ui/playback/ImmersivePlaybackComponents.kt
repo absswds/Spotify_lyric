@@ -894,10 +894,19 @@ private fun SyncedLyricsList(
                             )
                         }
                     }
-                    // Duet: the second singer's lines sit on the opposite side.
-                    val lineConfig = if (line.isSecondaryVoice && config.textAlign != TextAlign.Center) {
-                        config.copy(textAlign = if (config.textAlign == TextAlign.End || config.textAlign == TextAlign.Right) TextAlign.Start else TextAlign.End)
-                    } else config
+                    // Chorus/group lines center; duets split left/right; background vocals sit opposite their singer.
+                    val lineConfig = when {
+                        line.isGroupVocal && !line.isBackgroundVocal -> config.copy(textAlign = TextAlign.Center)
+                        config.textAlign != TextAlign.Center && (line.isSecondaryVoice xor line.isBackgroundVocal) ->
+                            config.copy(
+                                textAlign = if (config.textAlign == TextAlign.End || config.textAlign == TextAlign.Right) {
+                                    TextAlign.Start
+                                } else {
+                                    TextAlign.End
+                                }
+                            )
+                        else -> config
+                    }
                     // Word-by-word only with real word timing; line-only lyrics light up whole
                     // (an estimate from text length never lines up with the singing).
                     val timedWords = if (LyricDisplayPreferences.wordByWord.value) line.words else emptyList()

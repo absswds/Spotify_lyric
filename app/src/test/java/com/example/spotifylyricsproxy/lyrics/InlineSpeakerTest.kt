@@ -23,6 +23,9 @@ class InlineSpeakerTest {
         assertFalse(r[2].isSecondaryVoice)
         assertTrue(r[3].isSecondaryVoice)
         assertFalse(r[4].isSecondaryVoice)
+        assertTrue(r[4].isGroupVocal)
+        assertFalse(r[0].isGroupVocal)
+        assertFalse(r[1].isGroupVocal)
         assertEquals("因为爱情", r[4].text)
     }
 
