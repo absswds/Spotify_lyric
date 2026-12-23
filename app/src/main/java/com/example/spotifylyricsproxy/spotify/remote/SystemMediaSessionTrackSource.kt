@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * Transport controls (play/pause/next/prev/seek) are forwarded directly to
  * Spotify's system MediaSession, so they keep working offline too.
  */
-class SystemMediaSessionTrackSource(context: Context) {
+class SystemMediaSessionTrackSource(context: Context) : PlaybackSource {
 
     companion object {
         private const val TAG = "SysMediaSession"
@@ -61,11 +61,12 @@ class SystemMediaSessionTrackSource(context: Context) {
 
     // ---- Transport controls (work offline, straight to Spotify) ----
 
-    fun play() = controller?.transportControls?.play()
-    fun pause() = controller?.transportControls?.pause()
-    fun skipNext() = controller?.transportControls?.skipToNext()
-    fun skipPrevious() = controller?.transportControls?.skipToPrevious()
-    fun seekTo(positionMs: Long) = controller?.transportControls?.seekTo(positionMs)
+    override val available: Boolean get() = controller != null
+    override fun play() { controller?.transportControls?.play() }
+    override fun pause() { controller?.transportControls?.pause() }
+    override fun skipNext() { controller?.transportControls?.skipToNext() }
+    override fun skipPrevious() { controller?.transportControls?.skipToPrevious() }
+    override fun seekTo(positionMs: Long) { controller?.transportControls?.seekTo(positionMs) }
 
     // ---- Lifecycle ----
 
