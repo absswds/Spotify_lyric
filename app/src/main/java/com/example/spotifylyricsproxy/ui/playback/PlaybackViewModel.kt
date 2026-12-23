@@ -1,6 +1,5 @@
 package com.example.spotifylyricsproxy.ui.playback
 
-import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
@@ -16,7 +15,8 @@ import com.example.spotifylyricsproxy.lyrics.LyricsTranslationHelper
 import com.example.spotifylyricsproxy.lyrics.TranslationService
 import com.example.spotifylyricsproxy.notification.LyricsForegroundService
 import com.example.spotifylyricsproxy.ui.theme.TranslationPrefs
-import com.example.spotifylyricsproxy.SpotifyAuthHolder
+import com.example.spotifylyricsproxy.spotify.auth.SpotifyAuth
+import com.example.spotifylyricsproxy.spotify.auth.TokenResult
 import com.example.spotifylyricsproxy.util.ConnectivityObserver
 import com.example.spotifylyricsproxy.util.MeteredState
 import com.example.spotifylyricsproxy.playback.clock.PlaybackClock
@@ -24,8 +24,6 @@ import com.example.spotifylyricsproxy.spotify.remote.PlaybackOptions
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyConnectionState
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyRemoteRepository
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyTrackInfo
-import com.spotify.sdk.android.auth.AuthorizationRequest
-import com.spotify.sdk.android.auth.AuthorizationResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,11 +39,12 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     companion object {
         private const val TAG = "PlaybackVM"
         /** Quiet reconnect interval while Spotify is not running. */
-        private const val BACKGROUND_RETRY_MS = 5_000L
+        private const val RETRY_MIN_MS = 5_000L
+        private const val RETRY_MAX_MS = 60_000L
     }
 
     private val clientId = com.example.spotifylyricsproxy.BuildConfig.SPOTIFY_CLIENT_ID
-    private val redirectUri = "spotifylyricsproxy://callback"
+    private val redirectUri = SpotifyAuth.REDIRECT_URI
 
     private val repository = SpotifyRemoteRepository.getInstance(application, clientId, redirectUri)
     private val db = AppDatabase.getInstance(application)
@@ -153,11 +152,6 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
 
     // ---- Mobile data / connectivity ----
 
-    private val _showMobileDataDialog = MutableStateFlow(false)
-    val showMobileDataDialog: StateFlow<Boolean> = _showMobileDataDialog.asStateFlow()
-
-    /** Track info saved while the user is being asked about mobile data. */
-    private var pendingFetchTrack: SpotifyTrackInfo? = null
     private var currentMeteredState: MeteredState = MeteredState.NONE
 
     init {
@@ -205,31 +199,40 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private var reconnectJob: Job? = null
+
     /**
      * Watches connection state. If the connection fails (usually Spotify is not running),
-     * retries quietly in the background instead of pulling Spotify to the foreground;
-     * as soon as the user starts Spotify, lyrics connect on their own. Spotify is only
-     * opened when the user taps "Open Spotify" on the connect panel.
+     * retries quietly instead of pulling Spotify to the foreground; as soon as the user
+     * starts Spotify, lyrics connect on their own. Retries only while the app is on screen
+     * or the lyrics notification is up, less and less often. Spotify is only opened when
+     * the user taps "Open Spotify" on the connect panel.
      */
     private fun autoReconnectOnFailure() {
-        viewModelScope.launch {
+        reconnectJob?.cancel()
+        reconnectJob = viewModelScope.launch {
             // Wait a moment for the initial connection attempt to resolve
             kotlinx.coroutines.delay(4000)
+            var pause = RETRY_MIN_MS
             while (true) {
                 val state = repository.connectionState.value
-                if (state is SpotifyConnectionState.Error ||
+                val failed = state is SpotifyConnectionState.Error ||
                     state is SpotifyConnectionState.Disconnected ||
                     state is SpotifyConnectionState.SpotifyNotInstalled ||
                     state is SpotifyConnectionState.SpotifyNotLoggedIn
-                ) {
-                    android.util.Log.i("PlaybackVM", "autoReconnect: state=$state, retrying in background")
+                if (state is SpotifyConnectionState.Connected) pause = RETRY_MIN_MS
+                if (failed && (uiForeground || LyricsForegroundService.isRunning)) {
+                    android.util.Log.i("PlaybackVM", "autoReconnect: state=$state, retrying")
                     // Not running: start Spotify invisibly first; the wake callback reconnects.
                     if (state is SpotifyConnectionState.SpotifyNotInstalled && isSpotifyInstalled()) {
                         repository.wakeSpotifyInBackground()
                     }
                     repository.tryConnect()
+                    kotlinx.coroutines.delay(pause)
+                    pause = (pause * 2).coerceAtMost(RETRY_MAX_MS)
+                } else {
+                    kotlinx.coroutines.delay(RETRY_MIN_MS)
                 }
-                kotlinx.coroutines.delay(BACKGROUND_RETRY_MS)
             }
         }
     }
@@ -251,14 +254,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun handleAuthResponse(response: AuthorizationResponse) {
-        if (response.type != AuthorizationResponse.Type.TOKEN) return
-        android.util.Log.i("PlaybackVM", "Auth token received")
-        repository.tryConnect()
-    }
-
-    fun handleRestoredToken(token: String) {
-        android.util.Log.i("PlaybackVM", "Restored token, reconnecting")
+    fun onSignedIn() {
         repository.tryConnect()
     }
 
@@ -312,9 +308,23 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
 
     private var lastTokenRequestAt = -10 * 60_000L
 
-    fun authorize(activity: Activity) = authorize()
+    private fun authorize() = SpotifyAuth.requestLogin()
 
-    private fun authorize() = SpotifyAuthHolder.requestAuth()
+    /**
+     * The Web API token (other-device sync) lasts an hour and is renewed silently. Only when
+     * that is impossible, and only for someone who had signed in, ask again, rarely.
+     */
+    private fun renewSignInIfNeeded() {
+        if (!SpotifyAuth.session.hasAuthorizedBefore()) return
+        viewModelScope.launch {
+            if (SpotifyAuth.session.token() != TokenResult.NeedsLogin || !uiForeground) return@launch
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastTokenRequestAt > 10 * 60_000L && SpotifyAuth.loginLauncher != null) {
+                lastTokenRequestAt = now
+                authorize()
+            }
+        }
+    }
 
     fun disconnect() {
         LyricsForegroundService.stop(getApplication())
@@ -384,21 +394,14 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     fun onResume() {
         uiForeground = true
         repository.setUiForeground(true)
+        // Back on screen: retry quickly again.
+        autoReconnectOnFailure()
         if (pendingConnectionOnResume) {
             pendingConnectionOnResume = false
             android.util.Log.i("PlaybackVM", "onResume: retrying connection after opening Spotify")
             repository.forceReconnect()
         } else {
-            // The Web API token (other-device sync) lasts an hour and can only be
-            // renewed from the foreground. Only renew for someone who signed in with the
-            // guide's button; never pop the authorization up unasked.
-            if (com.example.spotifylyricsproxy.spotify.webapi.SpotifyTokenStore.hasCurrentScopes() &&
-                com.example.spotifylyricsproxy.spotify.webapi.SpotifyTokenStore.needsRefresh() &&
-                android.os.SystemClock.elapsedRealtime() - lastTokenRequestAt > 10 * 60_000L
-            ) {
-                lastTokenRequestAt = android.os.SystemClock.elapsedRealtime()
-                SpotifyAuthHolder.startAuth?.let { authorize() }
-            }
+            renewSignInIfNeeded()
             val away = pausedAt != 0L && android.os.SystemClock.elapsedRealtime() - pausedAt > 60_000L
             repository.refreshState(hard = away)
             // Not only when connected: the service keeps its own connection and may need the nudge.
@@ -496,8 +499,6 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
 
     /** User confirmed: fetch lyrics online even on mobile data. */
     fun confirmMobileDataFetch() {
-        _showMobileDataDialog.value = false
-        pendingFetchTrack = null
         val t = repository.currentTrack.value
         if (t.trackId.isBlank()) return
         viewModelScope.launch {
@@ -509,9 +510,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** User declined mobile data — try cache only. */
-    fun dismissMobileDataDialog() {
-        _showMobileDataDialog.value = false
-        pendingFetchTrack = null
+    fun declineMobileDataFetch() {
         val t = repository.currentTrack.value
         if (t.trackId.isBlank()) return
         viewModelScope.launch {

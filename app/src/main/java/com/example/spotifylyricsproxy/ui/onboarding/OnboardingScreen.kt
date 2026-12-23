@@ -608,7 +608,7 @@ private fun PermissionsPage(visible: Boolean) {
     Text(stringResource(R.string.onboarding_permissions_desc), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(modifier = Modifier.height(20.dp))
 
-    val signedIn = remember(refresh) { com.example.spotifylyricsproxy.spotify.webapi.SpotifyTokenStore.hasCurrentScopes() }
+    val signedIn = remember(refresh) { com.example.spotifylyricsproxy.spotify.auth.SpotifyAuth.session.hasAuthorizedBefore() }
     PermissionCard(
         modifier = Modifier.staggerIn(visible, 0),
         icon = Icons.Rounded.MusicNote,
@@ -616,7 +616,7 @@ private fun PermissionsPage(visible: Boolean) {
         desc = R.string.onboarding_perm_spotify_desc,
         granted = signedIn
     ) {
-        com.example.spotifylyricsproxy.SpotifyAuthHolder.requestAuth()
+        com.example.spotifylyricsproxy.spotify.auth.SpotifyAuth.requestLogin()
     }
     PermissionCard(
         modifier = Modifier.staggerIn(visible, 1),

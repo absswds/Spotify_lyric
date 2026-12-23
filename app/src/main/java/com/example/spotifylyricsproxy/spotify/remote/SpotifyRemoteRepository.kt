@@ -1,22 +1,20 @@
 package com.example.spotifylyricsproxy.spotify.remote
 
-import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
 import com.example.spotifylyricsproxy.R
-import com.example.spotifylyricsproxy.spotify.webapi.SpotifyTokenStore
+import com.example.spotifylyricsproxy.spotify.auth.SpotifyAuth
+import com.example.spotifylyricsproxy.spotify.auth.TokenResult
+import com.example.spotifylyricsproxy.spotify.auth.authorized
+import com.example.spotifylyricsproxy.spotify.auth.authorizedBody
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyWebApiClient
 import com.spotify.android.appremote.api.ConnectionParams
 import com.spotify.android.appremote.api.SpotifyAppRemote
 import com.spotify.protocol.types.Image
 import com.spotify.protocol.types.ImageUri
 import com.spotify.protocol.types.PlayerState
-import com.spotify.sdk.android.auth.AuthorizationClient
-import com.spotify.sdk.android.auth.AuthorizationRequest
-import com.spotify.sdk.android.auth.AuthorizationResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,7 +63,6 @@ class SpotifyRemoteRepository private constructor(
     companion object {
         private const val TAG = "SpotifyRemoteRepo"
         private const val SPOTIFY_PACKAGE = "com.spotify.music"
-        const val AUTH_REQUEST_CODE = 0x10
         private const val CONNECTION_TIMEOUT_MS = 15_000L
         private const val WAKE_TIMEOUT_MS = 8_000L
         private const val ART_TIMEOUT_MS = 8_000L
@@ -219,11 +216,11 @@ class SpotifyRemoteRepository private constructor(
                     if (!com.example.spotifylyricsproxy.core.AppSettings.followOtherDevices.value && otherDevicePlaying) {
                         otherDevicePlaying = false
                     }
-                    if (webPollAllowed && !SpotifyTokenStore.needsRefresh()) {
+                    if (webPollAllowed && SpotifyAuth.session.token() is TokenResult.Valid) {
                         pollOtherDevice()
                     } else if (otherDevicePlaying || playingElsewhere) {
-                        // The token is renewed only from the foreground. Without polls the Web
-                        // API state goes stale, so trust the phone's own Spotify again.
+                        // Without polls (signed out, offline) the Web API state goes stale,
+                        // so trust the phone's own Spotify again.
                         Log.i(TAG, "Web API unavailable, back to local playback events")
                         otherDevicePlaying = false
                         playingElsewhere = false
@@ -243,18 +240,9 @@ class SpotifyRemoteRepository private constructor(
 
     /** False when the queue could not be read (signed out, expired token, offline). */
     private suspend fun refreshQueue(): Boolean {
-        val token = SpotifyTokenStore.getAccessToken()
-        if (token == null || SpotifyTokenStore.needsRefresh()) {
-            Log.d(TAG, "Queue skipped: token=${token != null} age=${SpotifyTokenStore.ageMs()}")
-            return false
-        }
         val response = runCatching {
-            withContext(Dispatchers.IO) { SpotifyWebApiClient.api.getQueue(SpotifyWebApiClient.authHeader(token)) }
+            withContext(Dispatchers.IO) { SpotifyAuth.session.authorized { SpotifyWebApiClient.api.getQueue(it) } }
         }.getOrNull()
-        if (response?.code() == 401) {
-            SpotifyTokenStore.invalidateAccessToken()
-            return false
-        }
         if (response?.isSuccessful != true) {
             Log.w(TAG, "Queue lookup failed: ${response?.code()}")
             return false
@@ -269,16 +257,10 @@ class SpotifyRemoteRepository private constructor(
      * plays, controls go through the Web API; then poll soon to pick up the result.
      */
     private fun webControl(call: suspend (com.example.spotifylyricsproxy.spotify.webapi.SpotifyWebApi, String) -> retrofit2.Response<Unit>) {
-        val token = SpotifyTokenStore.getAccessToken() ?: return
-        if (SpotifyTokenStore.needsRefresh()) return
         repositoryScope.launch {
             val resp = runCatching {
-                withContext(Dispatchers.IO) { call(SpotifyWebApiClient.api, SpotifyWebApiClient.authHeader(token)) }
+                withContext(Dispatchers.IO) { SpotifyAuth.session.authorized { call(SpotifyWebApiClient.api, it) } }
             }.getOrNull()
-            if (resp?.code() == 401) {
-                SpotifyTokenStore.invalidateAccessToken()
-                return@launch
-            }
             if (resp?.isSuccessful != true) Log.w(TAG, "Web API playback control failed: ${resp?.code()}")
             delay(600)
             pollOtherDevice()
@@ -286,14 +268,9 @@ class SpotifyRemoteRepository private constructor(
     }
 
     private suspend fun pollOtherDevice() {
-        val token = SpotifyTokenStore.getAccessToken() ?: return
         val response = runCatching {
-            withContext(Dispatchers.IO) { SpotifyWebApiClient.api.getPlayer(SpotifyWebApiClient.authHeader(token)) }
+            withContext(Dispatchers.IO) { SpotifyAuth.session.authorized { SpotifyWebApiClient.api.getPlayer(it) } }
         }.getOrNull() ?: return
-        if (response.code() == 401) {
-            SpotifyTokenStore.invalidateAccessToken()
-            return
-        }
         if (!response.isSuccessful) return
         val state = response.body()
         val item = state?.item
@@ -404,44 +381,6 @@ class SpotifyRemoteRepository private constructor(
             Log.i(TAG, "This device is Spotify device ${device.id} ('${device.name}')")
         }
         return here
-    }
-
-    fun authorize(activity: Activity) {
-        val request = AuthorizationRequest.Builder(
-            clientId,
-            AuthorizationResponse.Type.TOKEN,
-            redirectUri
-        )
-            .setScopes(arrayOf("app-remote-control"))
-            .build()
-
-        AuthorizationClient.openLoginActivity(activity, AUTH_REQUEST_CODE, request)
-    }
-
-    fun handleAuthResponse(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != AUTH_REQUEST_CODE) return false
-
-        val response = AuthorizationClient.getResponse(resultCode, data)
-        when (response.type) {
-            AuthorizationResponse.Type.TOKEN -> {
-                Log.i(TAG, "Auth successful, token received")
-                tryConnect()
-                return true
-            }
-
-            AuthorizationResponse.Type.ERROR -> {
-                Log.e(TAG, "Auth error: ${response.error}")
-                _connectionState.value = SpotifyConnectionState.Error(
-                    response.error ?: appContext.getString(R.string.error_auth_required)
-                )
-                return true
-            }
-
-            else -> {
-                _connectionState.value = SpotifyConnectionState.Disconnected
-                return true
-            }
-        }
     }
 
     private var wakeBrowser: android.media.browse.MediaBrowser? = null
@@ -1028,16 +967,9 @@ class SpotifyRemoteRepository private constructor(
     private suspend fun fetchHighResAlbumArt(trackId: String): Bitmap? {
         if (trackId.isBlank()) return null
 
-        val accessToken = SpotifyTokenStore.getAccessToken()
-        if (accessToken.isNullOrBlank() || SpotifyTokenStore.needsRefresh()) {
-            return null
-        }
         val imageUrl = runCatching {
             withContext(Dispatchers.IO) {
-                SpotifyWebApiClient.api.getTrack(
-                    SpotifyWebApiClient.authHeader(accessToken),
-                    trackId
-                )
+                SpotifyAuth.session.authorizedBody { SpotifyWebApiClient.api.getTrack(it, trackId) }
             }?.album?.images
                 ?.filter { it.url.isNotBlank() }
                 ?.maxByOrNull { it.width ?: 0 }

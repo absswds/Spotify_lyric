@@ -51,7 +51,6 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,7 +70,6 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import com.example.spotifylyricsproxy.ui.theme.SpotifyLyricProxyTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -205,7 +203,6 @@ fun PlaybackScreen(
     val isPreparingTranslation by viewModel.isPreparingTranslation.collectAsState()
     val preparingText = stringResource(R.string.translation_preparing)
     val songOffsetMs by viewModel.currentOffsetMs.collectAsState()
-    val showMobileDataDialog by viewModel.showMobileDataDialog.collectAsState()
     val palette = remember(albumArt) { albumPalette(albumArt) }
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -240,7 +237,7 @@ fun PlaybackScreen(
     }
     val denyMobileData = {
         LyricDisplayPreferences.setTodayMobileDataChoice("deny")
-        viewModel.dismissMobileDataDialog()
+        viewModel.declineMobileDataFetch()
     }
 
     // Stable lambdas (remembered once) that read the latest values when invoked.
@@ -327,19 +324,6 @@ fun PlaybackScreen(
             )
         }
 
-        if (showMobileDataDialog) {
-            AlertDialog(
-                onDismissRequest = { viewModel.dismissMobileDataDialog() },
-                title = { Text(stringResource(R.string.mobile_data_dialog_title)) },
-                text = { Text(stringResource(R.string.mobile_data_dialog_message)) },
-                confirmButton = {
-                    TextButton(onClick = allowMobileData) { Text(stringResource(R.string.mobile_data_allow)) }
-                },
-                dismissButton = {
-                    TextButton(onClick = denyMobileData) { Text(stringResource(R.string.mobile_data_deny)) }
-                }
-            )
-        }
     }
 }
 

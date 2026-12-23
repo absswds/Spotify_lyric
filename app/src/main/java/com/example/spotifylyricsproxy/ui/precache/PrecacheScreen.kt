@@ -106,7 +106,7 @@ fun PrecacheScreen(viewModel: PrecacheViewModel, onBack: () -> Unit = {}) {
         ) {
             if (!isAuthorized) {
                 AuthSection(
-                    onLogin = { activity?.let { viewModel.authorize(it) } }
+                    onLogin = { viewModel.authorize() }
                 )
             } else {
                 Row(

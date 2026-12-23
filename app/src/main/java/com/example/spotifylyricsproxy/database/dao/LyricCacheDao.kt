@@ -16,9 +16,6 @@ interface LyricCacheDao {
     @Query("SELECT * FROM lyric_cache WHERE title = :title COLLATE NOCASE")
     suspend fun getByTitle(title: String): List<LyricCacheEntity>
 
-    @Query("SELECT * FROM lyric_cache WHERE spotify_track_id = :trackId")
-    fun observeByTrackId(trackId: String): Flow<LyricCacheEntity?>
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: LyricCacheEntity)
 
@@ -36,7 +33,4 @@ interface LyricCacheDao {
 
     @Query("SELECT * FROM lyric_cache ORDER BY last_played_at DESC")
     fun observeAll(): Flow<List<LyricCacheEntity>>
-
-    @Query("SELECT * FROM lyric_cache WHERE fetch_status = :status ORDER BY last_played_at DESC")
-    fun observeByStatus(status: String): Flow<List<LyricCacheEntity>>
 }

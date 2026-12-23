@@ -11,7 +11,7 @@ junit = "4.13.2"
 junitExt = "1.2.1"
 espresso = "3.6.1"
 spotifyAppRemote = "0.8.0"
-spotifyAuth = "2.1.0"
+spotifyAuth = "5.0.0"
 gson = "2.11.0"
 coil = "2.7.0"
 retrofit = "2.11.0"
@@ -41,7 +41,7 @@ junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit-ext = { group = "androidx.test.ext", name = "junit", version.ref = "junitExt" }
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso" }
 spotify-app-remote = { group = "com.spotify.android", name = "spotify-app-remote", version.ref = "spotifyAppRemote" }
-spotify-auth = { group = "com.spotify.android", name = "spotify-auth", version.ref = "spotifyAuth" }
+spotify-auth = { group = "com.spotify.android", name = "auth", version.ref = "spotifyAuth" }
 gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 retrofit = { group = "com.squareup.retrofit2", name = "retrofit", version.ref = "retrofit" }

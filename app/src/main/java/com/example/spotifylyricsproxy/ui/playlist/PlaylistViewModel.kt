@@ -5,16 +5,18 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.spotifylyricsproxy.R
-import com.example.spotifylyricsproxy.SpotifyAuthHolder
+import com.example.spotifylyricsproxy.spotify.auth.NotSignedInException
+import com.example.spotifylyricsproxy.spotify.auth.SpotifyAuth
+import com.example.spotifylyricsproxy.spotify.auth.authorizedBody
 import com.example.spotifylyricsproxy.ui.playback.PlayRequestHolder
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyPlaylistItem
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyWebApiClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -59,48 +61,16 @@ class PlaylistViewModel(application: Application) : AndroidViewModel(application
     private var selectTracksJob: Job? = null
 
     init {
-        if (SpotifyAuthHolder.accessToken != null) {
+        if (SpotifyAuth.session.signedIn.value) {
             loadPlaylists()
         } else {
-            triggerAuthIfNeeded()
-            // Wait up to 60s for auth callback without spinning indefinitely if user cancels.
+            SpotifyAuth.requestLogin()
+            // Wait up to 60s for the login result without spinning forever if it is cancelled.
             viewModelScope.launch {
-                val gotToken = withTimeoutOrNull(60_000L) {
-                    while (SpotifyAuthHolder.accessToken == null) {
-                        delay(500)
-                    }
-                    true
-                } == true
-                if (gotToken) loadPlaylists()
+                val signedIn = withTimeoutOrNull(60_000L) { SpotifyAuth.session.signedIn.first { it } }
+                if (signedIn != null) loadPlaylists()
             }
         }
-    }
-
-    private fun triggerAuthIfNeeded() {
-        if (SpotifyAuthHolder.accessToken != null) return
-        Log.i(TAG, "Token missing — requesting Spotify auth")
-        val request = com.spotify.sdk.android.auth.AuthorizationRequest.Builder(
-            com.example.spotifylyricsproxy.BuildConfig.SPOTIFY_CLIENT_ID,
-            com.spotify.sdk.android.auth.AuthorizationResponse.Type.TOKEN,
-            "spotifylyricsproxy://callback"
-        )
-            .setScopes(arrayOf(
-                "app-remote-control",
-                "playlist-read-private",
-                "playlist-read-collaborative",
-                "user-read-private",
-                "user-read-playback-state",
-                "user-modify-playback-state"
-            ))
-            .build()
-        SpotifyAuthHolder.startAuth?.invoke(request)
-    }
-
-    private fun token(): String? {
-        val primary = SpotifyAuthHolder.accessToken
-        if (primary != null) return primary
-        Log.d(TAG, "token: SpotifyAuthHolder.accessToken is null")
-        return null
     }
 
     private val _searchQuery = MutableStateFlow("")
@@ -116,25 +86,23 @@ class PlaylistViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun loadPlaylists() {
-        val t = token()
-        Log.d(TAG, "loadPlaylists: tokenPresent=${t != null}")
-        if (t == null) {
-            _error.value = getApplication<Application>().getString(R.string.error_not_logged_in)
-            return
-        }
         _loadingPlaylists.value = true
         _error.value = null
         viewModelScope.launch {
             try {
-                val response = SpotifyWebApiClient.api.getPlaylists(
-                    auth = SpotifyWebApiClient.authHeader(t)
-                )
+                val response = SpotifyAuth.session.authorizedBody { auth ->
+                    SpotifyWebApiClient.api.getPlaylists(auth = auth)
+                }
                 val playlists = response.items
                 _playlists.value = playlists
                 // Auto-select first if none selected
                 if (_selectedPlaylist.value == null && playlists.isNotEmpty()) {
                     selectPlaylist(playlists.first())
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: NotSignedInException) {
+                _error.value = getApplication<Application>().getString(R.string.error_not_logged_in)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load playlists", e)
                 _error.value = getApplication<Application>().getString(R.string.playlist_load_failed)
@@ -145,7 +113,6 @@ class PlaylistViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectPlaylist(playlist: SpotifyPlaylistItem) {
-        val t = token() ?: return
         selectTracksJob?.cancel()
         _selectedPlaylist.value = playlist
         _tracks.value = emptyList()
@@ -160,12 +127,14 @@ class PlaylistViewModel(application: Application) : AndroidViewModel(application
                 var total = Int.MAX_VALUE
 
                 while (offset < total && offset < 2000) {
-                    val response = SpotifyWebApiClient.api.getPlaylistTracks(
-                        auth = SpotifyWebApiClient.authHeader(t),
-                        playlistId = playlist.id,
-                        limit = PAGE_LIMIT,
-                        offset = offset
-                    )
+                    val response = SpotifyAuth.session.authorizedBody { auth ->
+                        SpotifyWebApiClient.api.getPlaylistTracks(
+                            auth = auth,
+                            playlistId = playlist.id,
+                            limit = PAGE_LIMIT,
+                            offset = offset
+                        )
+                    }
                     if (total == Int.MAX_VALUE) total = response.total
                     for ((pageIdx, item) in response.items.withIndex()) {
                         val track = item.track ?: continue

@@ -269,10 +269,8 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         _activeLineIndices.value = emptySet()
         _lyricStatus.value = LyricStatus.Searching
 
-        // Load rejected lyric IDs for blacklist filtering
-        val rejectedIds = withContext(Dispatchers.IO) {
-            rejectedDao.getRejectedSourceLyricIds(trackId).toSet()
-        }
+        // Load what the user marked as wrong for this track
+        val rejected = rejectedKeys(trackId)
         if (stale()) return
 
         // On unmetered (WiFi), skip cache and go directly to online sources.
@@ -418,7 +416,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             val keep = priorCache?.takeIf {
                 it.fetchStatus == "success" && it.confidenceScore >= MIN_ACCEPT_SCORE &&
                     it.source != "manual" && !it.syncedLyrics.isNullOrEmpty() &&
-                    rejectedIds.isEmpty() && candidates.none { c -> c.source == it.source }
+                    candidates.none { c -> c.source == it.source }
             }
             val withPrior = if (keep == null) candidates else candidates + LyricCandidate(
                 trackName = keep.title, artistName = keep.artist, albumName = keep.album,
@@ -441,7 +439,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             // the default source. filterRejected keeps order, so maxByOrNull
             // below picks the sorted head.
             scored = LyricRanker.sortCandidates(scored, preferWords)
-            val filtered = LyricMatcher.filterRejected(scored, rejectedIds)
+            val filtered = LyricMatcher.filterRejected(scored, rejected)
 
             if (filtered.isEmpty()) {
                 Log.w(TAG, "All candidates rejected for: $title - $artist")
@@ -510,6 +508,8 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         _currentLine.value = null
         _activeLineIndices.value = emptySet()
         setSource(candidate.source)
+        // Picking it by hand overrides an earlier "wrong" mark.
+        forgetRejection(trackId, LyricRejection.keysOf(candidate) + candidate.id.toString())
 
         cacheResult(
             trackId = trackId,
@@ -541,25 +541,22 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         Log.i(TAG, "Manual select applied ${lines.size} synced lines: source=${candidate.source}")
     }
 
-    /** Re-fetch and re-score from network, then update candidates. */
+    /**
+     * Re-fetch and re-score from network, then update candidates. Lyrics marked as wrong are
+     * listed but never applied automatically; picking one by hand brings it back.
+     */
     suspend fun reSearch(
         title: String = "",
         artist: String = "",
         album: String = "",
-        durationMs: Long = 0,
-        clearRejections: Boolean = true
+        durationMs: Long = 0
     ) {
         val t = currentTrackId.ifBlank { return }
         val generation = fetchGeneration.incrementAndGet()
         fun stale() = generation != fetchGeneration.get()
-        android.util.Log.i(TAG, "reSearch: trackId=$t clearRejections=$clearRejections lastTitle=$lastSearchTitle lastArtist=$lastSearchArtist")
+        Log.i(TAG, "reSearch: trackId=$t lastTitle=$lastSearchTitle lastArtist=$lastSearchArtist")
 
-        val rejectedIds = if (clearRejections) {
-            withContext(Dispatchers.IO) { rejectedDao.clearForTrack(t) }
-            emptySet()
-        } else {
-            withContext(Dispatchers.IO) { rejectedDao.getRejectedSourceLyricIds(t).toSet() }
-        }
+        val rejected = rejectedKeys(t)
         if (stale()) return
 
         _lyricStatus.value = LyricStatus.Searching
@@ -605,7 +602,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
                 results, searchTitle, searchArtist, searchAlbum, searchDuration,
                 AppSettings.preferWordLyrics.value
             )
-            val filtered = LyricMatcher.filterRejected(scored, rejectedIds)
+            val filtered = LyricMatcher.filterRejected(scored, rejected)
 
             _candidates.value = scored
 
@@ -672,7 +669,9 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
      */
     suspend fun precacheTrack(trackId: String, title: String, artist: String, durationMs: Long): Boolean {
         val preferWords = AppSettings.preferWordLyrics.value
+        val rejected = rejectedKeys(trackId)
         val existing = withContext(Dispatchers.IO) { cacheDao.getByTrackId(trackId) }
+            ?.takeUnless { LyricRejection.fingerprint(it.syncedLyrics) in rejected }
         if (existing != null && (
                 existing.source == "manual" ||
                     isUserPick(existing) ||
@@ -685,11 +684,10 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         }
         val allowUnofficial = AppSettings.cacheUnofficial.value != false
         val request = LyricsSearchRequest(trackName = title, artistName = artist, durationMs = durationMs, trackId = trackId)
-        val rejectedIds = withContext(Dispatchers.IO) { rejectedDao.getRejectedSourceLyricIds(trackId).toSet() }
         fun pickBest(found: List<LyricCandidate>): LyricCandidate? {
             val keep = existing?.takeIf {
                 it.fetchStatus == "success" && it.confidenceScore >= MIN_ACCEPT_SCORE &&
-                    !it.syncedLyrics.isNullOrEmpty() && rejectedIds.isEmpty() &&
+                    !it.syncedLyrics.isNullOrEmpty() &&
                     found.none { c -> c.source == it.source }
             }
             val withPrior = if (keep == null) found else found + LyricCandidate(
@@ -698,7 +696,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
                 plainLyrics = keep.plainLyrics, source = keep.source
             )
             val scored = LyricRanker.rank(withPrior, title, artist, "", durationMs, preferWords)
-            return LyricMatcher.filterRejected(scored, rejectedIds).firstOrNull()
+            return LyricMatcher.filterRejected(scored, rejected).firstOrNull()
                 ?.takeIf { it.score >= MIN_ACCEPT_SCORE && (!it.syncedLyrics.isNullOrEmpty() || !it.plainLyrics.isNullOrEmpty()) }
                 ?.let { enrichWithSiblingTranslation(it, scored) }
         }
@@ -752,9 +750,11 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             loadCandidates(lastSearchTitle, lastSearchArtist, lastSearchAlbum, lastSearchDurationMs)
         }
         if (t != currentTrackId) return
+        val rejected = rejectedKeys(t)
         val sorted = LyricRanker.sortCandidates(_candidates.value, AppSettings.preferWordLyrics.value)
         _candidates.value = sorted
-        val best = sorted.firstOrNull { it.score >= MIN_ACCEPT_SCORE && !it.syncedLyrics.isNullOrEmpty() } ?: return
+        val best = LyricMatcher.filterRejected(sorted, rejected)
+            .firstOrNull { it.score >= MIN_ACCEPT_SCORE && !it.syncedLyrics.isNullOrEmpty() } ?: return
         val lines = LrcParser.parse(best.syncedLyrics!!, best.translation)
         if (lines.isEmpty() || lines == _parsedLyrics.value) return
         Log.i(TAG, "Preference re-pick: source=${best.source} words=${LyricRanker.hasWordTiming(best)}")
@@ -765,23 +765,34 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         _lyricStatus.value = LyricStatus.Synced(best.score)
     }
 
-    /** Mark the current best match as wrong and blacklist it. */
+    /**
+     * Mark the lyrics on screen as wrong for this track, drop their cached copy and show the
+     * next best match. Works from what is displayed, so it needs no candidate list.
+     */
     suspend fun rejectCurrentMatch(reason: String = "") {
         val trackId = currentTrackId.ifBlank { return }
-        val candidates = _candidates.value
-        if (candidates.isEmpty()) return
-        val activeSource = _lyricSource.value
-        val rejected = candidates.firstOrNull { it.source == activeSource } ?: candidates.first()
-        val entity = RejectedLyricMatchEntity(
-            spotifyTrackId = trackId,
-            source = rejected.source,
-            sourceLyricId = rejected.id.toString(),
-            reason = reason.ifBlank { "User marked wrong" }
-        )
+        val shown = LyricRejection.fingerprint(_parsedLyrics.value) ?: return
+        val source = _lyricSource.value
+        val idKeys = _candidates.value
+            .filter { LyricRejection.fingerprint(it.syncedLyrics) == shown }
+            .mapNotNull { LyricRejection.idKey(it.source, it.id) }
         withContext(Dispatchers.IO) {
-            rejectedDao.insert(entity)
+            (idKeys + shown).distinct().forEach { key ->
+                rejectedDao.insert(
+                    RejectedLyricMatchEntity(
+                        spotifyTrackId = trackId,
+                        source = source,
+                        sourceLyricId = key,
+                        reason = reason.ifBlank { "User marked wrong" }
+                    )
+                )
+            }
+            val cached = cacheDao.getByTrackId(trackId)
+            if (cached != null && LyricRejection.fingerprint(cached.syncedLyrics) == shown) {
+                cacheDao.delete(trackId)
+            }
         }
-        Log.i(TAG, "Rejected match: ${rejected.trackName} (source=${rejected.source}, reason=$reason)")
+        Log.i(TAG, "Rejected lyrics from source=$source")
 
         // Clear current lyrics so user sees empty state
         _parsedLyrics.value = emptyList()
@@ -789,8 +800,15 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         _activeLineIndices.value = emptySet()
         _lyricStatus.value = LyricStatus.NotFound
 
-        // Re-run search while keeping the rejection we just recorded!
-        reSearch(clearRejections = false)
+        reSearch()
+    }
+
+    private suspend fun rejectedKeys(trackId: String): Set<String> = withContext(Dispatchers.IO) {
+        LyricRejection.keys(rejectedDao.getByTrackId(trackId))
+    }
+
+    private suspend fun forgetRejection(trackId: String, keys: List<String>) = withContext(Dispatchers.IO) {
+        keys.forEach { rejectedDao.remove(trackId, it) }
     }
 
     /** Track and source the current [_offsetMs] belongs to. */
@@ -966,6 +984,7 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             return
         }
         val generation = fetchGeneration.incrementAndGet()
+        forgetRejection(trackId, listOfNotNull(LyricRejection.fingerprint(lines)))
         val entity = LyricCacheEntity(
             spotifyTrackId = trackId,
             title = title,
@@ -1022,6 +1041,15 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         _lyricStatus.value = LyricStatus.MobileDataRestricted
     }
 
+    /** A cached row with its lyrics parsed at most once. */
+    private class CachedRow(val entity: LyricCacheEntity) {
+        private val lines: List<LrcLine> by lazy { entity.syncedLyrics?.let { LrcParser.parse(it) }.orEmpty() }
+        fun matchesPreference(preferWords: Boolean): Boolean =
+            lines.isNotEmpty() && lines.any { it.words.isNotEmpty() } == preferWords
+        fun isRejected(rejected: Set<String>): Boolean =
+            rejected.isNotEmpty() && LyricRejection.fingerprint(lines)?.let { it in rejected } == true
+    }
+
     private suspend fun findCached(
         trackId: String,
         title: String,
@@ -1029,14 +1057,15 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
         durationMs: Long
     ): LyricCacheEntity? = withContext(Dispatchers.IO) {
         val preferWords = AppSettings.preferWordLyrics.value
-        val byId = cacheDao.getByTrackId(trackId)
+        val rejected = rejectedKeys(trackId)
+        val byId = cacheDao.getByTrackId(trackId)?.let { CachedRow(it) }?.takeUnless { it.isRejected(rejected) }
         if (byId != null && (
-                byId.source == "manual" ||
-                    isUserPick(byId) ||
-                    (isReusableNonLrcCache(byId) && cacheMatchesPreference(byId.syncedLyrics, preferWords))
+                byId.entity.source == "manual" ||
+                    isUserPick(byId.entity) ||
+                    (isReusableNonLrcCache(byId.entity) && byId.matchesPreference(preferWords))
             )
         ) {
-            return@withContext byId
+            return@withContext byId.entity
         }
 
         val trimmedTitle = title.trim()
@@ -1050,24 +1079,24 @@ class LyricsRepository private constructor(private val database: AppDatabase) {
             ).filter { it.isNotBlank() }
                 .distinct()
                 .flatMap { cacheDao.getByTitle(it) }
+                .filter {
+                    it.spotifyTrackId == trackId ||
+                        cacheMatchesTrack(it.title, it.artist, it.durationMs, title, artist, durationMs)
+                }
+                .map { CachedRow(it) }
+                .filterNot { it.isRejected(rejected) }
         }
 
-        val combined = (listOfNotNull(byId) + titleCandidates)
-            .distinctBy { it.spotifyTrackId }
-            .filter {
-                it.spotifyTrackId == trackId ||
-                    cacheMatchesTrack(it.title, it.artist, it.durationMs, title, artist, durationMs)
-            }
-
-        val hit = combined
+        val hit = (listOfNotNull(byId) + titleCandidates)
+            .distinctBy { it.entity.spotifyTrackId }
             .sortedWith(
-                compareByDescending<LyricCacheEntity> { it.fetchStatus == "success" && !it.syncedLyrics.isNullOrEmpty() }
-                    .thenByDescending { it.source == "manual" || isUserPick(it) }
-                    .thenByDescending { cacheMatchesPreference(it.syncedLyrics, preferWords) }
-                    .thenByDescending { isReusableNonLrcCache(it) }
-                    .thenByDescending { it.confidenceScore }
+                compareByDescending<CachedRow> { it.entity.fetchStatus == "success" && !it.entity.syncedLyrics.isNullOrEmpty() }
+                    .thenByDescending { it.entity.source == "manual" || isUserPick(it.entity) }
+                    .thenByDescending { it.matchesPreference(preferWords) }
+                    .thenByDescending { isReusableNonLrcCache(it.entity) }
+                    .thenByDescending { it.entity.confidenceScore }
             )
-            .firstOrNull()
+            .firstOrNull()?.entity
             ?: return@withContext null
 
         if (hit.spotifyTrackId != trackId) {

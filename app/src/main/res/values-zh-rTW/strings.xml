@@ -305,11 +305,9 @@
     <string name="nav_lyric_display">歌詞顯示</string>
 
     <!-- Mobile data dialog -->
-    <string name="mobile_data_dialog_title">使用行動數據搜尋歌詞？</string>
-    <string name="mobile_data_dialog_message">目前為行動數據/熱點網路。選擇後當天不再詢問。</string>
     <string name="mobile_data_allow">允許</string>
     <string name="mobile_data_deny">拒絕，僅用緩存</string>
-    <string name="mobile_data_restricted">未允許使用行動數據搜尋，請點「允許」</string>
+    <string name="mobile_data_restricted">目前是行動數據網路，要連網搜尋這首歌的歌詞嗎？</string>
     <string name="mobile_data_restricted_short">行動數據已限制</string>
 
     <!-- Lyric source labels -->

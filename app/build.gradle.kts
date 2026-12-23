@@ -76,6 +76,11 @@ android {
     }
 }
 
+// Room writes the schema of each database version here; commit it, migrations are written against it.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -88,6 +93,7 @@ dependencies {
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
+    implementation(libs.spotify.auth)
     implementation(libs.gson)
     implementation(libs.coil.compose)
     implementation(libs.retrofit)

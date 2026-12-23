@@ -305,11 +305,9 @@
     <string name="nav_lyric_display">歌词显示</string>
 
     <!-- Mobile data dialog -->
-    <string name="mobile_data_dialog_title">使用移动数据搜索歌词？</string>
-    <string name="mobile_data_dialog_message">当前为移动数据/热点网络。选择后当天不再询问。</string>
     <string name="mobile_data_allow">允许</string>
     <string name="mobile_data_deny">拒绝，仅用缓存</string>
-    <string name="mobile_data_restricted">未允许使用移动数据搜索，请在弹出对话框中选择“允许”</string>
+    <string name="mobile_data_restricted">当前是移动数据网络，要联网搜索这首歌的歌词吗？</string>
     <string name="mobile_data_restricted_short">移动数据已限制在线搜索</string>
 
     <!-- Lyric source labels (shown in settings dialog) -->

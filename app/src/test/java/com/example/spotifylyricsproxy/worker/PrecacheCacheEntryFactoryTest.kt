@@ -1,4 +1,4 @@
-package com.example.spotifylyricsproxy.ui.precache
+package com.example.spotifylyricsproxy.worker
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull

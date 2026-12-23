@@ -21,7 +21,7 @@ import com.example.spotifylyricsproxy.database.entity.TrackPlayHistoryEntity
         RejectedLyricMatchEntity::class
     ],
     version = 3,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
 
@@ -41,7 +41,8 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "spotify_lyrics.db"
                 )
-                    .fallbackToDestructiveMigration()
+                    // No destructive fallback: the cache holds hand-imported and hand-picked
+                    // lyrics. A schema change needs a Migration added here (see app/schemas).
                     .build()
                     .also { INSTANCE = it }
             }
