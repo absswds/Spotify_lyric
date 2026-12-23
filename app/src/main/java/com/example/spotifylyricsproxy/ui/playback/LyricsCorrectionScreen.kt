@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.ui.playback
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,7 +48,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,15 +72,15 @@ fun LyricsCorrectionScreen(
     viewModel: PlaybackViewModel,
     onBack: () -> Unit
 ) {
-    val currentTrack by viewModel.currentTrack.collectAsState()
-    val currentLine by viewModel.currentLyricLine.collectAsState()
-    val parsedLyrics by viewModel.parsedLyrics.collectAsState()
-    val lyricStatus by viewModel.lyricStatus.collectAsState()
-    val allCandidates by viewModel.candidates.collectAsState()
+    val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
+    val currentLine by viewModel.currentLyricLine.collectAsStateWithLifecycle()
+    val parsedLyrics by viewModel.parsedLyrics.collectAsStateWithLifecycle()
+    val lyricStatus by viewModel.lyricStatus.collectAsStateWithLifecycle()
+    val allCandidates by viewModel.candidates.collectAsStateWithLifecycle()
     // Too weak to be the song: not worth offering.
     val candidates = remember(allCandidates) { allCandidates.filter { it.score >= MIN_SHOWN_SCORE } }
-    val currentOffsetMs by viewModel.currentOffsetMs.collectAsState()
-    val showCandidatePicker by viewModel.showCandidatePicker.collectAsState()
+    val currentOffsetMs by viewModel.currentOffsetMs.collectAsStateWithLifecycle()
+    val showCandidatePicker by viewModel.showCandidatePicker.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     // Auto-search when entering the correction screen if no lyrics are loaded.

@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.lyrics
 
+import com.example.spotifylyricsproxy.util.sharedHttpClient
 import android.content.Context
 import android.util.Log
 import com.example.spotifylyricsproxy.core.ChineseConverter
@@ -17,7 +18,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.FormBody
-import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -33,7 +33,7 @@ class TranslationService(@Suppress("UNUSED_PARAMETER") context: Context) {
         private const val ONLINE_TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single"
     }
 
-    private val httpClient = OkHttpClient.Builder()
+    private val httpClient = sharedHttpClient.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
         .build()

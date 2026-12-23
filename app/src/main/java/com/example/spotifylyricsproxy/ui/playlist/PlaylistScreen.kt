@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.ui.playlist
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -50,7 +51,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -79,14 +79,14 @@ fun PlaylistScreen(
     onBack: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onOpenDrawer: () -> Unit = {}
 ) {
-    val playlists by viewModel.playlists.collectAsState()
-    val selectedPlaylist by viewModel.selectedPlaylist.collectAsState()
-    val tracks by viewModel.tracks.collectAsState()
-    val loadingPlaylists by viewModel.loadingPlaylists.collectAsState()
-    val loadingTracks by viewModel.loadingTracks.collectAsState()
-    val error by viewModel.error.collectAsState()
-    val searchQuery by viewModel.searchQuery.collectAsState()
-    val trackProgress by viewModel.trackProgress.collectAsState()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val selectedPlaylist by viewModel.selectedPlaylist.collectAsStateWithLifecycle()
+    val tracks by viewModel.tracks.collectAsStateWithLifecycle()
+    val loadingPlaylists by viewModel.loadingPlaylists.collectAsStateWithLifecycle()
+    val loadingTracks by viewModel.loadingTracks.collectAsStateWithLifecycle()
+    val error by viewModel.error.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val trackProgress by viewModel.trackProgress.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     val filteredTracks = remember(tracks, searchQuery) {

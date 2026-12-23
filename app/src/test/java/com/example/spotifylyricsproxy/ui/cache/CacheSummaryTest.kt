@@ -1,6 +1,6 @@
 package com.example.spotifylyricsproxy.ui.cache
 
-import com.example.spotifylyricsproxy.database.entity.LyricCacheEntity
+import com.example.spotifylyricsproxy.database.entity.CacheListEntry
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -28,7 +28,7 @@ class CacheSummaryTest {
     }
 
     private fun cache(id: String, status: String, source: String = "lrclib") =
-        LyricCacheEntity(
+        CacheListEntry(
             spotifyTrackId = id,
             title = "Song $id",
             artist = "Artist",

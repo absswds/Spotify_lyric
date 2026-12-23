@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.spotifylyricsproxy.database.AppDatabase
+import com.example.spotifylyricsproxy.database.entity.CacheListEntry
 import com.example.spotifylyricsproxy.database.entity.LyricCacheEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,7 +25,7 @@ class CacheViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = AppDatabase.getInstance(application)
 
-    private val _allEntries = MutableStateFlow<List<LyricCacheEntity>>(emptyList())
+    private val _allEntries = MutableStateFlow<List<CacheListEntry>>(emptyList())
 
     /** Currently active filter status, null = show all */
     private val _filterStatus = MutableStateFlow<String?>(null)
@@ -34,15 +35,15 @@ class CacheViewModel(application: Application) : AndroidViewModel(application) {
     private val _filterSource = MutableStateFlow<String?>(null)
     val filterSource: StateFlow<String?> = _filterSource.asStateFlow()
 
-    private val _entries = MutableStateFlow<List<LyricCacheEntity>>(emptyList())
-    val entries: StateFlow<List<LyricCacheEntity>> = _entries.asStateFlow()
+    private val _entries = MutableStateFlow<List<CacheListEntry>>(emptyList())
+    val entries: StateFlow<List<CacheListEntry>> = _entries.asStateFlow()
 
     private val _summary = MutableStateFlow(CacheSummary())
     val summary: StateFlow<CacheSummary> = _summary.asStateFlow()
 
     init {
         viewModelScope.launch {
-            db.lyricCacheDao().observeAll().collect { rows ->
+            db.lyricCacheDao().observeList().collect { rows ->
                 _allEntries.value = rows
                 _summary.value = summarizeCacheEntries(rows)
                 applyFilter()
@@ -67,6 +68,18 @@ class CacheViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** The row with its lyrics, for the detail sheet. */
+    private val _openedEntry = MutableStateFlow<LyricCacheEntity?>(null)
+    val openedEntry: StateFlow<LyricCacheEntity?> = _openedEntry.asStateFlow()
+
+    fun open(entry: CacheListEntry) {
+        viewModelScope.launch { _openedEntry.value = db.lyricCacheDao().getByTrackId(entry.spotifyTrackId) }
+    }
+
+    fun closeEntry() {
+        _openedEntry.value = null
+    }
+
     fun setFilter(status: String?) {
         _filterStatus.value = status
     }
@@ -76,7 +89,7 @@ class CacheViewModel(application: Application) : AndroidViewModel(application) {
     }
 }
 
-fun summarizeCacheEntries(entries: List<LyricCacheEntity>): CacheSummary =
+fun summarizeCacheEntries(entries: List<CacheListEntry>): CacheSummary =
     CacheSummary(
         total = entries.size,
         success = entries.count { it.fetchStatus == "success" },

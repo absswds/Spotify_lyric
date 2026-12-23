@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.lyrics.netease
 
+import com.example.spotifylyricsproxy.util.sharedHttpClient
 import android.util.Log
 import com.example.spotifylyricsproxy.core.model.LyricCandidate
 import com.example.spotifylyricsproxy.lyrics.LyricsSource
@@ -11,7 +12,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
@@ -29,7 +29,7 @@ class NeteaseLyricsSource : LyricsSource {
 
     override val name: String = "netease"
 
-    private val client = OkHttpClient.Builder()
+    private val client = sharedHttpClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()

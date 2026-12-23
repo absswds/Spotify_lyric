@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.spotify.webapi
 
+import com.example.spotifylyricsproxy.util.sharedHttpClient
 import com.example.spotifylyricsproxy.BuildConfig
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -11,7 +12,7 @@ object SpotifyWebApiClient {
     private const val BASE_URL = "https://api.spotify.com/"
 
     val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        sharedHttpClient.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .addInterceptor { chain ->

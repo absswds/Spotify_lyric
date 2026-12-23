@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.ui.playback
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.basicMarquee
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -74,7 +75,6 @@ import com.example.spotifylyricsproxy.ui.theme.SpotifyLyricProxyTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -184,25 +184,25 @@ fun PlaybackScreen(
     showLyricSettingsFromDrawer: Boolean = false,
     onLyricSettingsShown: () -> Unit = {}
 ) {
-    val connectionState by viewModel.connectionState.collectAsState()
-    val playbackOptions by viewModel.playbackOptions.collectAsState()
-    val nextTrack by viewModel.nextTrack.collectAsState()
-    val trackInfo by viewModel.currentTrack.collectAsState()
-    val albumArt by viewModel.albumArt.collectAsState()
-    val positionState = viewModel.estimatedPositionMs.collectAsState()
-    val currentLyricLine by viewModel.currentLyricLine.collectAsState()
-    val activeLineIndices by viewModel.activeLineIndices.collectAsState()
-    val parsedLyrics by viewModel.parsedLyrics.collectAsState()
-    val lyricStatus by viewModel.lyricStatus.collectAsState()
-    val translatedLine by viewModel.translatedLine.collectAsState()
-    val lineTranslations by viewModel.lineTranslations.collectAsState()
-    val pendingTranslationIndices by viewModel.pendingTranslationIndices.collectAsState()
-    val isTranslationEnabled by viewModel.isTranslationEnabled.collectAsState()
-    val targetTranslationLang by viewModel.targetTranslationLang.collectAsState()
-    val detectedLyricsLang by viewModel.detectedLyricsLang.collectAsState()
-    val isPreparingTranslation by viewModel.isPreparingTranslation.collectAsState()
+    val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
+    val playbackOptions by viewModel.playbackOptions.collectAsStateWithLifecycle()
+    val nextTrack by viewModel.nextTrack.collectAsStateWithLifecycle()
+    val trackInfo by viewModel.currentTrack.collectAsStateWithLifecycle()
+    val albumArt by viewModel.albumArt.collectAsStateWithLifecycle()
+    val positionState = viewModel.estimatedPositionMs.collectAsStateWithLifecycle()
+    val currentLyricLine by viewModel.currentLyricLine.collectAsStateWithLifecycle()
+    val activeLineIndices by viewModel.activeLineIndices.collectAsStateWithLifecycle()
+    val parsedLyrics by viewModel.parsedLyrics.collectAsStateWithLifecycle()
+    val lyricStatus by viewModel.lyricStatus.collectAsStateWithLifecycle()
+    val translatedLine by viewModel.translatedLine.collectAsStateWithLifecycle()
+    val lineTranslations by viewModel.lineTranslations.collectAsStateWithLifecycle()
+    val pendingTranslationIndices by viewModel.pendingTranslationIndices.collectAsStateWithLifecycle()
+    val isTranslationEnabled by viewModel.isTranslationEnabled.collectAsStateWithLifecycle()
+    val targetTranslationLang by viewModel.targetTranslationLang.collectAsStateWithLifecycle()
+    val detectedLyricsLang by viewModel.detectedLyricsLang.collectAsStateWithLifecycle()
+    val isPreparingTranslation by viewModel.isPreparingTranslation.collectAsStateWithLifecycle()
     val preparingText = stringResource(R.string.translation_preparing)
-    val songOffsetMs by viewModel.currentOffsetMs.collectAsState()
+    val songOffsetMs by viewModel.currentOffsetMs.collectAsStateWithLifecycle()
     val palette = remember(albumArt) { albumPalette(albumArt) }
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE

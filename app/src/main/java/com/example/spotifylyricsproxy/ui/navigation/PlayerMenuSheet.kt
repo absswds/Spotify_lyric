@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.ui.navigation
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -58,7 +59,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -215,14 +215,14 @@ private fun ColumnScope.MenuContent(
     onOpenPage: (NavRoute) -> Unit,
     onOpenLyricDisplay: () -> Unit
 ) {
-    val track by viewModel.currentTrack.collectAsState()
-    val albumArt by viewModel.albumArt.collectAsState()
-    val source by viewModel.lyricSource.collectAsState()
-    val offsetMs by viewModel.currentOffsetMs.collectAsState()
+    val track by viewModel.currentTrack.collectAsStateWithLifecycle()
+    val albumArt by viewModel.albumArt.collectAsStateWithLifecycle()
+    val source by viewModel.lyricSource.collectAsStateWithLifecycle()
+    val offsetMs by viewModel.currentOffsetMs.collectAsStateWithLifecycle()
     val alignment by LyricDisplayPreferences.alignment
     val blurEnabled by LyricDisplayPreferences.blurEnabled
     val wordByWord by LyricDisplayPreferences.wordByWord
-    val lyricLines by viewModel.parsedLyrics.collectAsState()
+    val lyricLines by viewModel.parsedLyrics.collectAsStateWithLifecycle()
     val hasWordTiming = remember(lyricLines) { lyricLines.any { it.words.isNotEmpty() } }
 
     // Now playing card
@@ -266,7 +266,7 @@ private fun ColumnScope.MenuContent(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                val otherDevice by viewModel.otherDevicePlaying.collectAsState()
+                val otherDevice by viewModel.otherDevicePlaying.collectAsStateWithLifecycle()
                 if (otherDevice) {
                     Text(
                         text = stringResource(R.string.menu_other_device_sync),
