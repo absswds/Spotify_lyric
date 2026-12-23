@@ -79,8 +79,8 @@ Real-time synced Spotify lyrics in Android's native **MediaStyle notification**,
 ### Offline, Caching & Spotify Connect
 
 - **Offline & consent-gated cache**: LRCLIB, AMLL, and manual lyrics are cached offline; unofficial sources stay in memory unless you consent in onboarding or Settings (never shared or exported). When App Remote can't connect, the app reads Spotify's MediaSession via [notification access](#permissions).
-- **Staged playlist pre-caching**: Searches 3 tracks at a time using your word/line preference (including unofficial sources only if caching is allowed), skipping already-cached tracks.
-- **Spotify Connect (other-device sync)**: Follows playback on other devices via the Spotify Web API (`user-read-playback-state`, one [extra authorization](#permissions)), with a toggle to pause/reclaim the media card and hourly token renewal on app open.
+- **Staged playlist pre-caching**: Searches 3 tracks at a time using your word/line preference (including unofficial sources only if caching is allowed), skipping already-cached tracks. It runs in the background with a progress notification, so you can leave the screen.
+- **Spotify Connect (other-device sync)**: Follows playback on other devices via the Spotify Web API (`user-read-playback-state`, one [extra authorization](#permissions)), with a toggle to pause/reclaim the media card and a sign-in that renews itself.
 - **Battery friendly**: Releases wake lock when paused and stops the foreground service after 10 min paused.
 
 ### Translation, Chinese Script & Material 3
@@ -93,7 +93,7 @@ Real-time synced Spotify lyrics in Android's native **MediaStyle notification**,
 > **Known limits:**
 > - **ColorOS only**: "Hans" may freeze the app a few seconds after Spotify pauses (not while following another device). While frozen it misses Spotify's resume and can't handle media-card buttons; opening the app thaws it.
 > - **Spotify Premium**: Playback control through App Remote (skip, seek, etc.) requires Spotify Premium.
-> - **Web API token**: Needs hourly renewal, which requires opening the app.
+> - **Web API sign-in**: Spotify ends it after 6 months; open the app to sign in again. With an old Spotify app that lacks PKCE support, it still needs renewing every hour.
 
 ---
 
@@ -181,7 +181,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | Notification permission (Android 13+) | Shows lyrics in the notification, media card, lock screen, and capsules | Required on Android 13+, or no lyrics appear in the notification |
 | Spotify authorization (App Remote) | Connects to Spotify to read the current track and position and control playback | Required |
 | Notification access | Offline mode: when App Remote can't connect, reads Spotify's own media session (track, artwork, controls); it does not read notification content | Optional |
-| Spotify Web API authorization (`user-read-playback-state`) | Syncs playback on another device (Spotify Connect); requested once the first time you play elsewhere; the token lasts one hour and renews when you open the app | Optional |
+| Spotify Web API authorization (`user-read-playback-state`) | Syncs playback on another device (Spotify Connect); requested once the first time you play elsewhere; the hourly token renews itself, and Spotify asks you to sign in again every 6 months | Optional |
 | Battery optimization exemption | Makes the system less likely to kill the app in the background; see [Keeping it alive](#keeping-it-alive-in-the-background-vendor-roms) | Optional (recommended) |
 | Auto-start / 关联启动 for Spotify (system settings) | Lets a force-stopped Spotify be woken; see [Keeping it alive](#keeping-it-alive-in-the-background-vendor-roms) | Optional, some vendor ROMs only |
 
@@ -213,7 +213,7 @@ Many vendor ROMs aggressively kill background apps. If lyrics stop updating afte
 | Spotify rejects the connection / `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | Signing SHA-1 doesn't match the Dashboard | Register the current SHA-1, or uninstall the old build first |
 | No lyrics in the notification | [Notification permission](#permissions) not granted | Enable it in system settings |
 | Lyrics stop updating after a while | Background kill (or a Hans freeze on ColorOS) | See [Keeping it alive](#keeping-it-alive-in-the-background-vendor-roms); open the app |
-| Lyrics stuck while playing on another device | [Web API not authorized](#permissions), or token expired | Open the app to authorize / renew |
+| Lyrics stuck while playing on another device | [Web API not authorized](#permissions), or sign-in expired | Open the app to authorize again |
 | Skip and other controls don't work | Not a Premium account | App Remote playback control needs Premium |
 | No lyrics offline | No [notification access](#permissions), or the song was never cached | Grant notification access; offline shows cached lyrics only |
 | "Low confidence", no lyrics shown | No candidate matched well enough | Search manually from the menu or import an `.lrc` |
@@ -271,14 +271,15 @@ app/src/main/java/com/example/spotifylyricsproxy/
 ├── playback/clock/      Playback position estimation
 ├── spotify/
 │   ├── remote/          App Remote, system MediaSession fallback, other-device sync
-│   └── webapi/          OAuth token, Web API
+│   ├── auth/            Sign-in, token storage and refresh
+│   └── webapi/          Web API
 ├── ui/                  Compose UI (player, navigation, onboarding, settings, playlists, cache, theme)
 ├── util/                Connectivity
 └── worker/              Playlist lyric pre-caching
 ```
 
-- **One pipeline, two consumers**: `LyricsForegroundService` owns lyric sync (clock, `updatePosition()`, searching on track change) and publishes the notification and media session. `PlaybackViewModel` reads the same `LyricsRepository` for the UI and doesn't drive sync.
-- **Playback state**: `SpotifyRemoteRepository` wraps App Remote, falls back to Spotify's system MediaSession when it can't connect, and follows the Web API while another device plays.
+- **One pipeline, two consumers**: `LyricsForegroundService` owns lyric sync (clock, `updatePosition()`, searching on track change) and publishes the notification and media session. `PlaybackViewModel` reads the same `LyricsRepository` (providers in `LyricsSearcher`, database in `LyricsCacheStore`) for the UI and doesn't drive sync.
+- **Playback state**: `SpotifyRemoteRepository` combines three `PlaybackSource`s: App Remote, Spotify's system MediaSession as fallback, and the Web API while another device plays (`ConnectDeviceFollower`).
 - **Lyric formats**: TTML, YRC, LRC, and others share one text field; `LrcParser` detects the format from the content, so a new format needs no database change.
 - **Media-card priority**: The system puts the session that most recently transitioned into playing at the top. About 1.2 s after Spotify changes track or resumes, `MediaSessionController` briefly flips the lyric session to paused and back to playing so it returns to the top.
 - **Other-device keep-alive & polling**: While following Spotify Connect (`GET /v1/me/player`), the app polls every 5 s (backing off up to 2 min when idle, and stopping UI polling in the background) and plays an inaudible audio stream without audio focus so ColorOS does not freeze the silent phone.
