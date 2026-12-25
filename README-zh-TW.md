@@ -79,8 +79,8 @@
 ### 離線快取與 Spotify Connect
 
 - **分級快取與離線模式**：LRCLIB、AMLL 與手動歌詞會快取供離線使用；非官方來源預設僅在記憶體中顯示，經你在引導頁或設定中同意後才快取到本機（禁止分享或匯出）。App Remote 無法連線時，透過[通知存取權](#權限說明)讀取 Spotify 的 MediaSession 進入離線模式。
-- **分段式歌單預先快取**：依逐字／逐行偏好同時處理 3 首（僅在同意快取非官方來源時才查網易雲、QQ 音樂和酷狗），已快取的曲目直接略過。
-- **其他裝置播放（Spotify Connect）**：透過 Spotify Web API（`user-read-playback-state`，需[額外授權](#權限說明)一次）同步其他裝置的播放進度；支援在設定中關閉**跟隨並控制其他裝置**（自動讓出並在切回手機時搶回媒體卡片），權杖 1 小時有效，開啟 App 時更新。
+- **分段式歌單預先快取**：依逐字／逐行偏好同時處理 3 首（僅在同意快取非官方來源時才查網易雲、QQ 音樂和酷狗），已快取的曲目直接略過。在背景執行並顯示進度通知，可以離開頁面。
+- **其他裝置播放（Spotify Connect）**：透過 Spotify Web API（`user-read-playback-state`，需[額外授權](#權限說明)一次）同步其他裝置的播放進度；支援在設定中關閉**跟隨並控制其他裝置**（自動讓出並在切回手機時搶回媒體卡片），登入會自動續期。
 - **省電機制**：暫停時釋放喚醒鎖，暫停 10 分鐘後停止前景服務並請 Android 停止 Spotify。
 
 ### 翻譯、繁簡轉換與 Material 3
@@ -93,7 +93,7 @@
 > **已知限制**：
 > - **ColorOS 專屬**：其「Hans」可能在 Spotify 暫停幾秒後凍結本 App（跟隨其他裝置時不會），凍結期間無法回應媒體卡片按鈕，開啟 App 即可恢復。
 > - **Spotify Premium**：透過 App Remote 控制播放（切歌等）需要 Spotify Premium。
-> - **Web API 權杖**：每小時需要更新，更新需要開啟 App。
+> - **Web API 登入**：Spotify 會在 6 個月後讓登入失效，開啟 App 重新登入即可。若手機上的 Spotify 版本太舊、不支援 PKCE，仍需每小時更新一次。
 
 ---
 
@@ -181,7 +181,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | 通知權限（Android 13+） | 在通知、媒體卡片、鎖定畫面與膠囊中顯示歌詞 | 必要（Android 13+），否則通知列不會顯示歌詞 |
 | Spotify 授權（App Remote） | 連結 Spotify，讀取目前曲目與播放進度、控制播放 | 必要 |
 | 通知存取權 | 離線模式：App Remote 無法連線時讀取 Spotify 本身的媒體工作階段（曲目、封面、播放控制），不讀取通知內容 | 選用 |
-| Spotify Web API 授權（`user-read-playback-state`） | 在其他裝置上播放（Spotify Connect）時同步進度；第一次在其他裝置播放時要求一次，權杖 1 小時有效，開啟 App 時更新 | 選用 |
+| Spotify Web API 授權（`user-read-playback-state`） | 在其他裝置上播放（Spotify Connect）時同步進度；第一次在其他裝置播放時要求一次，每小時的權杖自動更新，Spotify 每 6 個月要求重新登入一次 | 選用 |
 | 忽略電池最佳化 | 減少系統在背景清理本 App，見[保持背景執行](#保持背景執行廠商系統) | 選用（建議） |
 | Spotify 自動啟動／關聯啟動（系統設定） | 讓被強制停止的 Spotify 能被喚醒，見[保持背景執行](#保持背景執行廠商系統) | 選用，僅部分廠商系統 |
 
@@ -213,7 +213,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 | Spotify 拒絕連線／`INSTALL_FAILED_UPDATE_INCOMPATIBLE` | 簽署 SHA-1 與 Dashboard 不符 | 登記目前簽署的 SHA-1，或先解除安裝舊版 |
 | 通知列沒有歌詞 | 未授予[通知權限](#權限說明) | 在系統設定中開啟 |
 | 歌詞過一陣子停止更新 | 系統清理背景（ColorOS 上也可能是 Hans 凍結） | 見[保持背景執行](#保持背景執行廠商系統)；開啟 App 恢復 |
-| 在其他裝置播放時歌詞不動 | 未授予 [Web API 授權](#權限說明)，或權杖過期 | 開啟 App 完成授權／更新 |
+| 在其他裝置播放時歌詞不動 | 未授予 [Web API 授權](#權限說明)，或登入過期 | 開啟 App 重新授權 |
 | 切歌等控制無效 | 非 Premium 帳號 | App Remote 播放控制需要 Premium |
 | 離線時沒有歌詞 | 未授予[通知存取權](#權限說明)，或該歌曲未被快取 | 開啟通知存取權；離線只能顯示已快取的歌詞 |
 | 顯示「低信心」，沒有歌詞 | 所有候選都不夠吻合 | 從選單手動搜尋或匯入 `.lrc` |
@@ -271,14 +271,15 @@ app/src/main/java/com/example/spotifylyricsproxy/
 ├── playback/clock/      播放進度估算
 ├── spotify/
 │   ├── remote/          App Remote、系統 MediaSession 備援、其他裝置同步
-│   └── webapi/          OAuth 權杖、Web API
+│   ├── auth/            登入、權杖儲存與更新
+│   └── webapi/          Web API
 ├── ui/                  Compose 介面（播放器、導覽、引導、設定、播放清單、快取、主題）
 ├── util/                網路狀態
 └── worker/              播放清單歌詞預先快取
 ```
 
-- **一條管線，兩個使用端**：`LyricsForegroundService` 負責歌詞同步（時鐘、`updatePosition()`、切歌時搜尋）並發佈通知與媒體工作階段；`PlaybackViewModel` 讀取同一個 `LyricsRepository` 供介面顯示，不驅動同步。
-- **播放狀態**：`SpotifyRemoteRepository` 封裝 App Remote；無法連線時退回 Spotify 的系統 MediaSession；其他裝置播放時跟隨 Web API。
+- **一條管線，兩個使用端**：`LyricsForegroundService` 負責歌詞同步（時鐘、`updatePosition()`、切歌時搜尋）並發佈通知與媒體工作階段；`PlaybackViewModel` 讀取同一個 `LyricsRepository`（歌詞來源在 `LyricsSearcher`，資料庫在 `LyricsCacheStore`）供介面顯示，不驅動同步。
+- **播放狀態**：`SpotifyRemoteRepository` 組合三個 `PlaybackSource`：App Remote、無法連線時備援的 Spotify 系統 MediaSession、其他裝置播放時的 Web API（`ConnectDeviceFollower`）。
 - **歌詞格式**：TTML、YRC、LRC 等都存放在同一個文字欄位，由 `LrcParser` 依內容判斷，因此新增格式不需要修改資料庫。
 - **媒體卡片優先順序**：系統會把最近「轉為播放」的工作階段排到最前。Spotify 切歌或恢復時，`MediaSessionController` 約 1.2 秒後把歌詞工作階段短暫切為暫停再切回播放，重新排到最前。
 - **其他裝置保活與輪詢**：跟隨 Spotify Connect（`GET /v1/me/player`）時每 5 秒輪詢，閒置時最長退避至 2 分鐘（介面在背景時停止輪詢），並保持一路無音訊焦點的聽不見的音訊，避免 ColorOS 在手機無聲時凍結 App。

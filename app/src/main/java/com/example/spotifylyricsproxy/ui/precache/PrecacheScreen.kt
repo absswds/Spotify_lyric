@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.ui.precache
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,7 +44,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -68,13 +68,13 @@ import com.example.spotifylyricsproxy.ui.theme.tabular
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrecacheScreen(viewModel: PrecacheViewModel, onBack: () -> Unit = {}) {
-    val isAuthorized by viewModel.isAuthorized.collectAsState()
-    val playlists by viewModel.playlists.collectAsState()
-    val cachedJobs by viewModel.cachedJobs.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
-    val progressMap by viewModel.progressMap.collectAsState()
-    val toastMessage by viewModel.toastMessage.collectAsState()
-    val currentUserId by viewModel.currentUserId.collectAsState()
+    val isAuthorized by viewModel.isAuthorized.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val cachedJobs by viewModel.cachedJobs.collectAsStateWithLifecycle()
+    val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+    val progressMap by viewModel.progressMap.collectAsStateWithLifecycle()
+    val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val currentUserId by viewModel.currentUserId.collectAsStateWithLifecycle()
     val activity = LocalContext.current.findComponentActivity()
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -106,7 +106,7 @@ fun PrecacheScreen(viewModel: PrecacheViewModel, onBack: () -> Unit = {}) {
         ) {
             if (!isAuthorized) {
                 AuthSection(
-                    onLogin = { activity?.let { viewModel.authorize(it) } }
+                    onLogin = { viewModel.authorize() }
                 )
             } else {
                 Row(

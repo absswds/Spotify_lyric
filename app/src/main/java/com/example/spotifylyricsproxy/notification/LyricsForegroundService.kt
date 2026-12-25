@@ -25,9 +25,9 @@ import com.example.spotifylyricsproxy.lyrics.isSpotifyTrackId
 import com.example.spotifylyricsproxy.mediasession.MediaSessionController
 import com.example.spotifylyricsproxy.playback.clock.PlaybackClock
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyConnectionState
+import com.example.spotifylyricsproxy.spotify.auth.SpotifyAuth
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyRemoteRepository
 import com.example.spotifylyricsproxy.spotify.remote.SpotifyTrackInfo
-import com.example.spotifylyricsproxy.spotify.webapi.SpotifyTokenStore
 import com.example.spotifylyricsproxy.ui.playback.LyricDisplayPreferences
 import com.example.spotifylyricsproxy.ui.theme.LocaleHelper
 import com.example.spotifylyricsproxy.util.MeteredState
@@ -60,6 +60,8 @@ class LyricsForegroundService : Service() {
     private var autoRetryJob: Job? = null
     private var lastFetchedTrackId = ""
     private var autoRetriedTrackId = ""
+    /** The last track that got a full online search, so line-only lyrics are upgraded once. */
+    private var searchedOnlineTrackId = ""
     private var lastStartAt = 0L
     private var wakeLock: PowerManager.WakeLock? = null
     private val silentAudio = SilentAudioKeeper()
@@ -73,13 +75,12 @@ class LyricsForegroundService : Service() {
         super.onCreate()
         LyricDisplayPreferences.init(applicationContext)
         com.example.spotifylyricsproxy.core.AppSettings.init(applicationContext)
-        SpotifyTokenStore.init(applicationContext)
         setMeteredState(com.example.spotifylyricsproxy.util.ConnectivityObserver.currentState(applicationContext))
         createNotificationChannel()
         spotifyRepository = SpotifyRemoteRepository.getInstance(
             context = applicationContext,
             clientId = BuildConfig.SPOTIFY_CLIENT_ID,
-            redirectUri = REDIRECT_URI
+            redirectUri = SpotifyAuth.REDIRECT_URI
         )
         lyricsRepository = LyricsRepository.getInstance(AppDatabase.getInstance(applicationContext))
         playbackClock = PlaybackClock()
@@ -171,6 +172,7 @@ class LyricsForegroundService : Service() {
         spotifyRepository.detach(isService = true)
         releaseWakeLock()
         isForegroundActive = false
+        isRunning = false
         super.onDestroy()
     }
 
@@ -235,13 +237,14 @@ class LyricsForegroundService : Service() {
             val track = currentTrack.value
             if (track.trackId.isNotBlank()) {
                 val status = lyricsRepository.lyricStatus.value
-                val needsRecover = status is LyricStatus.Error ||
-                    status is LyricStatus.NotFound ||
-                    status is LyricStatus.MobileDataRestricted ||
-                    status is LyricStatus.Idle ||
-                    (lyricsRepository.parsedLyrics.value.isEmpty() && status !is LyricStatus.Searching) ||
-                    (lyricsRepository.lyricSource.value == "lrclib" && isOnlineAllowedForLyrics())
-                if (needsRecover) {
+                if (needsLyricRecovery(
+                        status = status,
+                        hasLines = lyricsRepository.parsedLyrics.value.isNotEmpty(),
+                        source = lyricsRepository.lyricSource.value,
+                        onlineAllowed = isOnlineAllowedForLyrics(),
+                        searchedOnline = searchedOnlineTrackId == track.trackId
+                    )
+                ) {
                     lastFetchedTrackId = ""
                     fetchLyricsWhenTrackChanges(track)
                 }
@@ -251,6 +254,7 @@ class LyricsForegroundService : Service() {
         try {
             startForeground(NOTIFICATION_ID, buildNotification(waitingSnapshot(), null))
             isForegroundActive = true
+            isRunning = true
         } catch (e: Exception) {
             // Android 12+ throws ForegroundServiceStartNotAllowedException on OS START_STICKY restarts in background.
             Log.w(TAG, "Unable to enter foreground, stopping service", e)
@@ -427,6 +431,7 @@ class LyricsForegroundService : Service() {
                 }
             }
             !isMetered || todayChoice == "allow" -> {
+                searchedOnlineTrackId = track.trackId
                 serviceScope.launch {
                     lyricsRepository.fetchLyrics(
                         trackId = track.trackId,
@@ -602,8 +607,12 @@ class LyricsForegroundService : Service() {
         private const val IDLE_STOP_MS = 10 * 60_000L
         private const val NOTIFICATION_ID = 4001
         private const val REQUEST_OPEN_APP = 4002
-        private const val REDIRECT_URI = "spotifylyricsproxy://callback"
         private const val WAKE_LOCK_TAG = "SpotifyLyricProxy::WakeLock"
+
+        /** True while the lyrics notification is up. */
+        @Volatile
+        var isRunning = false
+            private set
 
         @Volatile
         private var _meteredStateOverride: MeteredState = MeteredState.NONE

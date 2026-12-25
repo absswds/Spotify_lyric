@@ -1,12 +1,12 @@
 package com.example.spotifylyricsproxy.lyrics.lrclib
 
+import com.example.spotifylyricsproxy.util.sharedHttpClient
 import android.util.Log
 import com.example.spotifylyricsproxy.core.ChineseConverter
 import com.example.spotifylyricsproxy.core.model.LyricCandidate
 import com.example.spotifylyricsproxy.lyrics.LyricsSource
 import com.example.spotifylyricsproxy.util.awaitResponse
 import kotlinx.coroutines.CancellationException
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import retrofit2.Retrofit
@@ -17,7 +17,7 @@ class LrclibLyricsSource : LyricsSource {
 
     override val name: String = "lrclib"
 
-    private val client = OkHttpClient.Builder()
+    private val client = sharedHttpClient.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .addInterceptor { chain ->
@@ -29,7 +29,7 @@ class LrclibLyricsSource : LyricsSource {
         .build()
 
     // Separate client without custom User-Agent for /api/get/{id} (mirrors working Python/curl).
-    private val enrichClient = OkHttpClient.Builder()
+    private val enrichClient = sharedHttpClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()

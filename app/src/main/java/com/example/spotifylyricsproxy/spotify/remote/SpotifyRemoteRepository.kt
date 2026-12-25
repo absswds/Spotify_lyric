@@ -1,22 +1,19 @@
 package com.example.spotifylyricsproxy.spotify.remote
 
-import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.util.Log
 import com.example.spotifylyricsproxy.R
-import com.example.spotifylyricsproxy.spotify.webapi.SpotifyTokenStore
+import com.example.spotifylyricsproxy.core.AppSettings
+import com.example.spotifylyricsproxy.spotify.auth.SpotifyAuth
+import com.example.spotifylyricsproxy.spotify.auth.TokenResult
+import com.example.spotifylyricsproxy.spotify.auth.authorized
 import com.example.spotifylyricsproxy.spotify.webapi.SpotifyWebApiClient
 import com.spotify.android.appremote.api.ConnectionParams
 import com.spotify.android.appremote.api.SpotifyAppRemote
 import com.spotify.protocol.types.Image
 import com.spotify.protocol.types.ImageUri
 import com.spotify.protocol.types.PlayerState
-import com.spotify.sdk.android.auth.AuthorizationClient
-import com.spotify.sdk.android.auth.AuthorizationRequest
-import com.spotify.sdk.android.auth.AuthorizationResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,13 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.coroutines.resume
 
 /** Repeat mode constants matching Spotify's PlayerOptions.repeatMode */
 object RepeatMode {
@@ -57,23 +49,16 @@ data class PlaybackOptions(
 class SpotifyRemoteRepository private constructor(
     context: Context,
     private val clientId: String,
-    private val redirectUri: String,
-    private val albumArtDimension: Image.Dimension = Image.Dimension.LARGE
+    private val redirectUri: String
 ) {
     private val appContext = context.applicationContext
 
     companion object {
         private const val TAG = "SpotifyRemoteRepo"
         private const val SPOTIFY_PACKAGE = "com.spotify.music"
-        const val AUTH_REQUEST_CODE = 0x10
         private const val CONNECTION_TIMEOUT_MS = 15_000L
         private const val WAKE_TIMEOUT_MS = 8_000L
-        private const val ART_TIMEOUT_MS = 8_000L
         private const val WATCHDOG_MS = 3_000L
-        private const val OTHER_DEVICE_POLL_MS = 5_000L
-        private const val IDLE_POLL_MS = 15_000L
-        private const val LOCAL_CHECK_POLL_MS = 30_000L
-        private const val IDLE_POLL_MAX_MS = 120_000L
 
         @Volatile
         private var instance: SpotifyRemoteRepository? = null
@@ -93,8 +78,6 @@ class SpotifyRemoteRepository private constructor(
     }
 
     private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val imageHttpClient: OkHttpClient = SpotifyWebApiClient.httpClient
-
     private val albumArtCache = AlbumArtCache.getInstance(appContext)
 
     private var spotifyAppRemote: SpotifyAppRemote? = null
@@ -105,43 +88,11 @@ class SpotifyRemoteRepository private constructor(
     private var forceReconnectJob: Job? = null
     private var wakeTimeoutJob: Job? = null
     private var queueLoopJob: Job? = null
-    private var otherDeviceLoopJob: Job? = null
     private val connectGeneration = AtomicLong(0L)
 
     @Volatile private var uiAttached = false
     @Volatile private var serviceAttached = false
     @Volatile private var uiForeground = false
-
-    /**
-     * Playback is on another Spotify Connect device. The phone's Spotify then keeps
-     * reporting the last local state (paused, old track) through both App Remote and its
-     * MediaSession, so the Web API is the only source; local paused events are ignored.
-     */
-    private val _otherDevicePlaying = MutableStateFlow(false)
-    val otherDevicePlayingFlow: StateFlow<Boolean> = _otherDevicePlaying.asStateFlow()
-    private var otherDevicePlaying: Boolean
-        get() = _otherDevicePlaying.value
-        set(value) { _otherDevicePlaying.value = value }
-
-    /**
-     * Another device plays while following it is turned off. The phone's Spotify mirrors that
-     * playback as its own "playing" state, so we show paused and ignore its playing events,
-     * or the media card would keep showing lyrics for music the user chose not to follow.
-     */
-    private val _playingElsewhere = MutableStateFlow(false)
-    private var playingElsewhere: Boolean
-        get() = _playingElsewhere.value
-        set(value) { _playingElsewhere.value = value }
-
-    /** Playback is on another device, followed or not: true → false means it came back here. */
-    val playbackAwayFlow: kotlinx.coroutines.flow.Flow<Boolean> =
-        kotlinx.coroutines.flow.combine(_otherDevicePlaying, _playingElsewhere) { a, b -> a || b }
-
-    private val webPollAllowed: Boolean
-        get() = serviceAttached || uiForeground
-
-    // Nothing playing anywhere: back off from IDLE_POLL_MS up to IDLE_POLL_MAX_MS.
-    private var idlePollMs = IDLE_POLL_MS
 
     /** The track Spotify plays next (from the Web API queue), or null when unknown. */
     private val _nextTrack = MutableStateFlow<com.example.spotifylyricsproxy.spotify.webapi.SpotifyTrack?>(null)
@@ -170,6 +121,48 @@ class SpotifyRemoteRepository private constructor(
     private val _playbackOptions = MutableStateFlow(PlaybackOptions())
     val playbackOptions: StateFlow<PlaybackOptions> = _playbackOptions.asStateFlow()
 
+    /** Poll the Web API only while the service or the visible UI needs the answer. */
+    private val webPollAllowed: Boolean
+        get() = serviceAttached || uiForeground
+
+    private val albumArtFetcher = AlbumArtFetcher(albumArtCache, { spotifyAppRemote })
+
+    private val follower: ConnectDeviceFollower = ConnectDeviceFollower(
+        scope = repositoryScope,
+        host = object : ConnectDeviceFollower.Host {
+            override val track get() = _currentTrack.value
+            override fun refreshLocal() = refreshState()
+            override fun showPaused(positionMs: Long?) {
+                val track = _currentTrack.value
+                _currentTrack.value = track.copy(isPaused = true, playbackPositionMs = positionMs ?: track.playbackPositionMs)
+            }
+            override fun showRemote(track: SpotifyTrackInfo, shuffling: Boolean, repeatMode: Int, artUrl: String?) =
+                adoptRemote(track, shuffling, repeatMode, artUrl)
+        },
+        matcher = DeviceMatcher(
+            localNames = setOfNotNull(
+                runCatching { android.provider.Settings.Global.getString(appContext.contentResolver, "device_name") }.getOrNull(),
+                android.os.Build.MODEL
+            ),
+            isTablet = { appContext.resources.configuration.smallestScreenWidthDp >= 600 }
+        ),
+        fetchPlayer = ::fetchPlayer,
+        followEnabled = { AppSettings.followOtherDevices.value },
+        canPoll = { webPollAllowed && SpotifyAuth.session.token() is TokenResult.Valid }
+    )
+
+    val otherDevicePlayingFlow: StateFlow<Boolean> get() = follower.otherDevicePlayingFlow
+
+    /** Playback is on another device, followed or not: true → false means it came back here. */
+    val playbackAwayFlow get() = follower.playbackAwayFlow
+
+    private val router = PlaybackRouter(
+        appRemote = AppRemoteSource { spotifyAppRemote },
+        mediaSession = systemTrackSource,
+        webApi = WebApiSource(repositoryScope) { follower.poll() },
+        otherDevicePlaying = { follower.otherDevicePlaying }
+    )
+
     @Synchronized
     fun attach(isService: Boolean) {
         if (isService) serviceAttached = true else uiAttached = true
@@ -184,8 +177,7 @@ class SpotifyRemoteRepository private constructor(
         if (!uiAttached && !serviceAttached) {
             queueLoopJob?.cancel()
             queueLoopJob = null
-            otherDeviceLoopJob?.cancel()
-            otherDeviceLoopJob = null
+            follower.stop()
             disconnect()
         }
     }
@@ -211,50 +203,14 @@ class SpotifyRemoteRepository private constructor(
                     }
             }
         }
-        if (otherDeviceLoopJob?.isActive != true) {
-            otherDeviceLoopJob = repositoryScope.launch(Dispatchers.Main) {
-                while (true) {
-                    val localPlaying = !_currentTrack.value.isPaused && !otherDevicePlaying
-                    if (localPlaying) idlePollMs = IDLE_POLL_MS
-                    if (!com.example.spotifylyricsproxy.core.AppSettings.followOtherDevices.value && otherDevicePlaying) {
-                        otherDevicePlaying = false
-                    }
-                    if (webPollAllowed && !SpotifyTokenStore.needsRefresh()) {
-                        pollOtherDevice()
-                    } else if (otherDevicePlaying || playingElsewhere) {
-                        // The token is renewed only from the foreground. Without polls the Web
-                        // API state goes stale, so trust the phone's own Spotify again.
-                        Log.i(TAG, "Web API unavailable, back to local playback events")
-                        otherDevicePlaying = false
-                        playingElsewhere = false
-                        refreshState()
-                    }
-                    delay(
-                        when {
-                            otherDevicePlaying || playingElsewhere -> OTHER_DEVICE_POLL_MS
-                            localPlaying -> LOCAL_CHECK_POLL_MS
-                            else -> idlePollMs
-                        }
-                    )
-                }
-            }
-        }
+        follower.start()
     }
 
     /** False when the queue could not be read (signed out, expired token, offline). */
     private suspend fun refreshQueue(): Boolean {
-        val token = SpotifyTokenStore.getAccessToken()
-        if (token == null || SpotifyTokenStore.needsRefresh()) {
-            Log.d(TAG, "Queue skipped: token=${token != null} age=${SpotifyTokenStore.ageMs()}")
-            return false
-        }
         val response = runCatching {
-            withContext(Dispatchers.IO) { SpotifyWebApiClient.api.getQueue(SpotifyWebApiClient.authHeader(token)) }
+            withContext(Dispatchers.IO) { SpotifyAuth.session.authorized { SpotifyWebApiClient.api.getQueue(it) } }
         }.getOrNull()
-        if (response?.code() == 401) {
-            SpotifyTokenStore.invalidateAccessToken()
-            return false
-        }
         if (response?.isSuccessful != true) {
             Log.w(TAG, "Queue lookup failed: ${response?.code()}")
             return false
@@ -264,183 +220,21 @@ class SpotifyRemoteRepository private constructor(
         return true
     }
 
-    /**
-     * The phone's Spotify can't control another Connect device's playback, so while one
-     * plays, controls go through the Web API; then poll soon to pick up the result.
-     */
-    private fun webControl(call: suspend (com.example.spotifylyricsproxy.spotify.webapi.SpotifyWebApi, String) -> retrofit2.Response<Unit>) {
-        val token = SpotifyTokenStore.getAccessToken() ?: return
-        if (SpotifyTokenStore.needsRefresh()) return
-        repositoryScope.launch {
-            val resp = runCatching {
-                withContext(Dispatchers.IO) { call(SpotifyWebApiClient.api, SpotifyWebApiClient.authHeader(token)) }
-            }.getOrNull()
-            if (resp?.code() == 401) {
-                SpotifyTokenStore.invalidateAccessToken()
-                return@launch
-            }
-            if (resp?.isSuccessful != true) Log.w(TAG, "Web API playback control failed: ${resp?.code()}")
-            delay(600)
-            pollOtherDevice()
-        }
-    }
-
-    private suspend fun pollOtherDevice() {
-        val token = SpotifyTokenStore.getAccessToken() ?: return
+    private suspend fun fetchPlayer(): PlayerAnswer? {
         val response = runCatching {
-            withContext(Dispatchers.IO) { SpotifyWebApiClient.api.getPlayer(SpotifyWebApiClient.authHeader(token)) }
-        }.getOrNull() ?: return
-        if (response.code() == 401) {
-            SpotifyTokenStore.invalidateAccessToken()
-            return
-        }
-        if (!response.isSuccessful) return
-        val state = response.body()
-        val item = state?.item
-        if (state != null && state.isPlaying && item != null && item.id.isNotBlank()) {
-            idlePollMs = IDLE_POLL_MS
-            val here = isThisDevice(state.device, item.id)
-            Log.i(TAG, "Web player: device='${state.device?.name}' type=${state.device?.type} id=${state.device?.id} thisDevice=$here local=$localDeviceNames")
-            // Track change in flight: decide on a later poll.
-            if (here == null) return
-            // Playing on this device: App Remote reports it directly.
-            if (here == true) {
-                otherDevicePlaying = false
-                if (playingElsewhere) {
-                    playingElsewhere = false
-                    refreshState()
-                }
-                return
-            }
-            if (!com.example.spotifylyricsproxy.core.AppSettings.followOtherDevices.value) {
-                playingElsewhere = true
-                if (!_currentTrack.value.isPaused) _currentTrack.value = _currentTrack.value.copy(isPaused = true)
-                return
-            }
-            playingElsewhere = false
-            otherDevicePlaying = true
-            watchdogJob?.cancel()
-            _playbackOptions.value = _playbackOptions.value.copy(
-                isShuffling = state.shuffleState,
-                repeatMode = when (state.repeatState) {
-                    "track" -> RepeatMode.TRACK
-                    "context" -> RepeatMode.CONTEXT
-                    else -> RepeatMode.OFF
-                }
-            )
-            val changed = item.id != _currentTrack.value.trackId
-            _currentTrack.value = SpotifyTrackInfo(
-                trackId = item.id,
-                trackUri = item.uri,
-                title = item.name,
-                artist = item.artists.firstOrNull()?.name ?: "",
-                album = item.album?.name ?: "",
-                durationMs = item.durationMs,
-                playbackPositionMs = state.progressMs ?: 0L,
-                isPaused = false
-            )
-            if (changed) {
-                lastImageUri = ""
-                val directUrl = item.album?.images
-                    ?.filter { it.url.isNotBlank() }
-                    ?.maxByOrNull { it.width ?: 0 }
-                    ?.url
-                loadAlbumArt(item.id, null, directImageUrl = directUrl)
-            }
-        } else if (!otherDevicePlaying) {
-            // Stopped elsewhere: the phone's own events count again.
-            if (playingElsewhere) {
-                playingElsewhere = false
-                refreshState()
-            }
-            idlePollMs = (idlePollMs * 2).coerceAtMost(IDLE_POLL_MAX_MS)
-        } else {
-            otherDevicePlaying = false
-            if (state == null || isThisDevice(state.device, state.item?.id) != false) {
-                refreshState()
-            } else {
-                _currentTrack.value = _currentTrack.value.copy(
-                    isPaused = true,
-                    playbackPositionMs = state.progressMs ?: _currentTrack.value.playbackPositionMs
-                )
-            }
-        }
+            withContext(Dispatchers.IO) { SpotifyAuth.session.authorized { SpotifyWebApiClient.api.getPlayer(it) } }
+        }.getOrNull() ?: return null
+        return if (response.isSuccessful) PlayerAnswer(response.body()) else null
     }
 
-    /** Names Spotify may list this device under (the system device name, or the model). */
-    private val localDeviceNames: Set<String> by lazy {
-        setOfNotNull(
-            runCatching { android.provider.Settings.Global.getString(appContext.contentResolver, "device_name") }.getOrNull(),
-            android.os.Build.MODEL
-        ).map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
-    }
-
-    /**
-     * This phone's Spotify Connect device id, learned the first time a poll is sure the
-     * playback is here. Spotify's device name often matches neither the system name nor the
-     * model, so without it every check falls back to comparing tracks.
-     */
-    @Volatile private var ownDeviceId: String = ""
-
-    /**
-     * Null while unsure: right after a track change the Web API and App Remote briefly report
-     * different tracks. Deciding "elsewhere" then latched [otherDevicePlaying], after which
-     * the phone's own events were ignored and the player stayed on the old track.
-     */
-    private fun isThisDevice(device: com.example.spotifylyricsproxy.spotify.webapi.SpotifyDevice?, itemId: String?): Boolean? {
-        if (device == null) return false
-        if (ownDeviceId.isNotEmpty() && device.id.isNotEmpty()) return device.id == ownDeviceId
-        val ownType = if (appContext.resources.configuration.smallestScreenWidthDp >= 600) "Tablet" else "Smartphone"
-        val local = _currentTrack.value
-        val here = when {
-            device.name.trim().lowercase() in localDeviceNames -> true
-            !device.type.equals(ownType, ignoreCase = true) -> false
-            local.isPaused || otherDevicePlaying || itemId == null -> false
-            local.trackId == itemId -> true
-            else -> null
-        }
-        if (here == true && device.id.isNotEmpty()) {
-            ownDeviceId = device.id
-            Log.i(TAG, "This device is Spotify device ${device.id} ('${device.name}')")
-        }
-        return here
-    }
-
-    fun authorize(activity: Activity) {
-        val request = AuthorizationRequest.Builder(
-            clientId,
-            AuthorizationResponse.Type.TOKEN,
-            redirectUri
-        )
-            .setScopes(arrayOf("app-remote-control"))
-            .build()
-
-        AuthorizationClient.openLoginActivity(activity, AUTH_REQUEST_CODE, request)
-    }
-
-    fun handleAuthResponse(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != AUTH_REQUEST_CODE) return false
-
-        val response = AuthorizationClient.getResponse(resultCode, data)
-        when (response.type) {
-            AuthorizationResponse.Type.TOKEN -> {
-                Log.i(TAG, "Auth successful, token received")
-                tryConnect()
-                return true
-            }
-
-            AuthorizationResponse.Type.ERROR -> {
-                Log.e(TAG, "Auth error: ${response.error}")
-                _connectionState.value = SpotifyConnectionState.Error(
-                    response.error ?: appContext.getString(R.string.error_auth_required)
-                )
-                return true
-            }
-
-            else -> {
-                _connectionState.value = SpotifyConnectionState.Disconnected
-                return true
-            }
+    private fun adoptRemote(track: SpotifyTrackInfo, shuffling: Boolean, repeatMode: Int, artUrl: String?) {
+        watchdogJob?.cancel()
+        _playbackOptions.value = _playbackOptions.value.copy(isShuffling = shuffling, repeatMode = repeatMode)
+        val changed = track.trackId != _currentTrack.value.trackId
+        _currentTrack.value = track
+        if (changed) {
+            lastImageUri = ""
+            loadAlbumArt(track.trackId, null, directImageUrl = artUrl)
         }
     }
 
@@ -627,10 +421,10 @@ class SpotifyRemoteRepository private constructor(
         systemTrackJob = repositoryScope.launch {
             systemTrackSource.currentTrack.collect { track ->
                 if (track.trackId.isBlank()) return@collect
-                if (otherDevicePlaying) {
+                if (follower.otherDevicePlaying) {
                     return@collect
                 }
-                if (playingElsewhere && !track.isPaused) return@collect
+                if (follower.playingElsewhere && !track.isPaused) return@collect
                 if (_connectionState.value !is SpotifyConnectionState.Connected) {
                     _currentTrack.value = track
                 } else {
@@ -645,8 +439,8 @@ class SpotifyRemoteRepository private constructor(
             var artTrackId = ""
             systemTrackSource.albumArt.collect { art ->
                 val tid = _currentTrack.value.trackId
-                if (!otherDevicePlaying &&
-                    !playingElsewhere &&
+                if (!follower.otherDevicePlaying &&
+                    !follower.playingElsewhere &&
                     _connectionState.value !is SpotifyConnectionState.Connected &&
                     tid.isNotBlank() &&
                     systemTrackSource.currentTrack.value.trackId == tid
@@ -656,13 +450,10 @@ class SpotifyRemoteRepository private constructor(
                         artTrackId = tid
                         _albumArt.value = art
                         launch {
-                            val better = withContext(Dispatchers.IO) { albumArtCache.get(tid) }
-                                ?: fetchHighResAlbumArt(tid)?.let {
-                                    withContext(Dispatchers.IO) { albumArtCache.put(tid, it) }
-                                }
+                            val better = albumArtFetcher.loadHighRes(tid)
                             if (better != null &&
-                                !otherDevicePlaying &&
-                                !playingElsewhere &&
+                                !follower.otherDevicePlaying &&
+                                !follower.playingElsewhere &&
                                 _currentTrack.value.trackId == tid &&
                                 _connectionState.value !is SpotifyConnectionState.Connected
                             ) {
@@ -670,9 +461,9 @@ class SpotifyRemoteRepository private constructor(
                             }
                         }
                     } else {
-                        val cached = withContext(Dispatchers.IO) { albumArtCache.get(tid) }
-                        if (!otherDevicePlaying &&
-                            !playingElsewhere &&
+                        val cached = albumArtFetcher.cached(tid)
+                        if (!follower.otherDevicePlaying &&
+                            !follower.playingElsewhere &&
                             _connectionState.value !is SpotifyConnectionState.Connected &&
                             _currentTrack.value.trackId == tid
                         ) {
@@ -743,10 +534,10 @@ class SpotifyRemoteRepository private constructor(
         playerSubscription?.cancel()
         playerSubscription = spotifyAppRemote?.playerApi?.subscribeToPlayerState()
             ?.setEventCallback { playerState: PlayerState ->
-                if (otherDevicePlaying) {
+                if (follower.otherDevicePlaying) {
                     return@setEventCallback
                 }
-                if (playingElsewhere && !playerState.isPaused) return@setEventCallback
+                if (follower.playingElsewhere && !playerState.isPaused) return@setEventCallback
                 val rawUri = playerState.track?.imageUri?.raw ?: ""
                 val track = SpotifyTrackInfo(
                     trackId = playerState.track?.uri?.split(":")?.lastOrNull() ?: "",
@@ -792,19 +583,7 @@ class SpotifyRemoteRepository private constructor(
             }
     }
 
-    /**
-     * ColorOS freezes a paused Spotify about 20 s later, and App Remote calls to a frozen
-     * Spotify are silently dropped, so the media card's play did nothing until our app was
-     * opened. A transport control sent to Spotify's own MediaSession thaws it (checked
-     * on-device), so play and skips go there first while it exists.
-     */
-    fun play() {
-        if (otherDevicePlaying) {
-            webControl { api, auth -> api.resume(auth) }
-        } else if (systemTrackSource.play() == null) {
-            spotifyAppRemote?.playerApi?.resume()
-        }
-    }
+    fun play() = router.play()
 
     fun playUri(uri: String) {
         if (uri.isBlank()) return
@@ -888,41 +667,18 @@ class SpotifyRemoteRepository private constructor(
         }
     }
 
-    fun pause() {
-        if (otherDevicePlaying) {
-            webControl { api, auth -> api.pause(auth) }
-        } else if (spotifyAppRemote != null) {
-            spotifyAppRemote?.playerApi?.pause()
-        } else {
-            systemTrackSource.pause()
-        }
-    }
+    fun pause() = router.pause()
 
-    fun skipNext() {
-        if (otherDevicePlaying) {
-            webControl { api, auth -> api.next(auth) }
-        } else if (systemTrackSource.skipNext() == null) {
-            spotifyAppRemote?.playerApi?.skipNext()
-        }
-    }
+    fun skipNext() = router.skipNext()
 
-    fun skipPrevious() {
-        if (otherDevicePlaying) {
-            webControl { api, auth -> api.previous(auth) }
-        } else if (systemTrackSource.skipPrevious() == null) {
-            spotifyAppRemote?.playerApi?.skipPrevious()
-        }
-    }
+    fun skipPrevious() = router.skipPrevious()
 
     fun seekTo(positionMs: Long) {
-        if (otherDevicePlaying) {
+        // The other device reports the new position only with the next poll.
+        if (follower.otherDevicePlaying) {
             _currentTrack.value = _currentTrack.value.copy(playbackPositionMs = positionMs)
-            webControl { api, auth -> api.seek(auth, positionMs) }
-        } else if (spotifyAppRemote != null) {
-            spotifyAppRemote?.playerApi?.seekTo(positionMs)
-        } else {
-            systemTrackSource.seekTo(positionMs)
         }
+        router.seekTo(positionMs)
     }
 
     fun toggleShuffle() {
@@ -930,19 +686,10 @@ class SpotifyRemoteRepository private constructor(
         val newShuffling = !currentOpts.isShuffling
         _playbackOptions.value = currentOpts.copy(isShuffling = newShuffling)
         Log.i(TAG, "toggleShuffle → $newShuffling")
-        if (otherDevicePlaying) {
-            webControl { api, auth -> api.shuffle(auth, newShuffling) }
-            repositoryScope.launch { delay(1_500); refreshQueue() }
-            return
-        }
         repositoryScope.launch { delay(1_500); refreshQueue() }
-
-        spotifyAppRemote?.playerApi?.setShuffle(newShuffling)
-            ?.setResultCallback { Log.i(TAG, "Shuffle set to $newShuffling succeeded") }
-            ?.setErrorCallback { e ->
-                Log.w(TAG, "Shuffle set to $newShuffling failed", e)
-                _playbackOptions.value = _playbackOptions.value.copy(isShuffling = currentOpts.isShuffling)
-            }
+        router.setShuffle(newShuffling) {
+            _playbackOptions.value = _playbackOptions.value.copy(isShuffling = currentOpts.isShuffling)
+        }
     }
 
     /** Cycle repeat: OFF → CONTEXT → TRACK → OFF → ... */
@@ -955,18 +702,9 @@ class SpotifyRemoteRepository private constructor(
         }
         _playbackOptions.value = current.copy(repeatMode = next)
         Log.i(TAG, "cycleRepeat → $next")
-        if (otherDevicePlaying) {
-            val state = when (next) { RepeatMode.TRACK -> "track"; RepeatMode.CONTEXT -> "context"; else -> "off" }
-            webControl { api, auth -> api.repeat(auth, state) }
-            return
+        router.setRepeat(next) {
+            _playbackOptions.value = _playbackOptions.value.copy(repeatMode = current.repeatMode)
         }
-
-        spotifyAppRemote?.playerApi?.setRepeat(next)
-            ?.setResultCallback { Log.i(TAG, "Repeat set to $next succeeded") }
-            ?.setErrorCallback { e ->
-                Log.w(TAG, "Repeat set to $next failed", e)
-                _playbackOptions.value = _playbackOptions.value.copy(repeatMode = current.repeatMode)
-            }
     }
 
     fun isConnected(): Boolean =
@@ -983,88 +721,9 @@ class SpotifyRemoteRepository private constructor(
         }
 
         albumArtJob = repositoryScope.launch {
-            val cached = withContext(Dispatchers.IO) { albumArtCache.get(trackId) }
-            if (cached != null) {
-                if (trackId == _currentTrack.value.trackId) _albumArt.value = cached
-                return@launch
-            }
-
-            val downloaded = (directImageUrl?.let { downloadBitmap(it) }
-                ?: fetchHighResAlbumArt(trackId)
-                ?: fetchScdnDirectAlbumArt(imageUri)
-                ?: fetchAppRemoteAlbumArt(imageUri))
-            val bitmap = downloaded?.let { withContext(Dispatchers.IO) { albumArtCache.put(trackId, it) } }
+            val bitmap = albumArtFetcher.load(trackId, imageUri, directImageUrl)
             if (trackId == _currentTrack.value.trackId) {
                 _albumArt.value = bitmap
-            }
-        }
-    }
-
-    private suspend fun downloadBitmap(imageUrl: String): Bitmap? {
-        if (imageUrl.isBlank()) return null
-        return runCatching {
-            withContext(Dispatchers.IO) {
-                val request = Request.Builder().url(imageUrl).build()
-                imageHttpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        Log.w(TAG, "downloadBitmap: HTTP ${response.code}")
-                        return@withContext null
-                    }
-                    response.body?.byteStream()?.use(BitmapFactory::decodeStream)
-                }
-            }
-        }.onFailure {
-            Log.w(TAG, "Unable to download album art", it)
-        }.getOrNull()
-    }
-
-    private suspend fun fetchScdnDirectAlbumArt(imageUri: ImageUri?): Bitmap? {
-        val raw = imageUri?.raw?.takeIf { it.isNotBlank() } ?: return null
-        val hash = raw.substringAfterLast(":")
-        if (hash.isBlank() || hash == raw) return null
-        return downloadBitmap("https://i.scdn.co/image/$hash")
-    }
-
-    private suspend fun fetchHighResAlbumArt(trackId: String): Bitmap? {
-        if (trackId.isBlank()) return null
-
-        val accessToken = SpotifyTokenStore.getAccessToken()
-        if (accessToken.isNullOrBlank() || SpotifyTokenStore.needsRefresh()) {
-            return null
-        }
-        val imageUrl = runCatching {
-            withContext(Dispatchers.IO) {
-                SpotifyWebApiClient.api.getTrack(
-                    SpotifyWebApiClient.authHeader(accessToken),
-                    trackId
-                )
-            }?.album?.images
-                ?.filter { it.url.isNotBlank() }
-                ?.maxByOrNull { it.width ?: 0 }
-                ?.url
-        }.onFailure {
-            Log.w(TAG, "Unable to query Spotify Web API album art", it)
-        }.getOrNull() ?: return null
-
-        return downloadBitmap(imageUrl)
-    }
-
-    private suspend fun fetchAppRemoteAlbumArt(imageUri: ImageUri?): Bitmap? {
-        if (imageUri == null) return null
-        return withTimeoutOrNull(ART_TIMEOUT_MS) {
-            suspendCancellableCoroutine { continuation ->
-                val call = spotifyAppRemote?.imagesApi?.getImage(imageUri, albumArtDimension)
-                if (call == null) {
-                    if (continuation.isActive) continuation.resume(null)
-                    return@suspendCancellableCoroutine
-                }
-                continuation.invokeOnCancellation { runCatching { call.cancel() } }
-                call.setResultCallback { bitmap ->
-                    if (continuation.isActive) continuation.resume(bitmap)
-                }.setErrorCallback { error ->
-                    Log.w(TAG, "Unable to fetch App Remote album art", error)
-                    if (continuation.isActive) continuation.resume(null)
-                }
             }
         }
     }

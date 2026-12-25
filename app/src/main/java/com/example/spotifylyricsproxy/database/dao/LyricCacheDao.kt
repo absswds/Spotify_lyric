@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import com.example.spotifylyricsproxy.database.entity.CacheListEntry
 import com.example.spotifylyricsproxy.database.entity.LyricCacheEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -15,9 +16,6 @@ interface LyricCacheDao {
 
     @Query("SELECT * FROM lyric_cache WHERE title = :title COLLATE NOCASE")
     suspend fun getByTitle(title: String): List<LyricCacheEntity>
-
-    @Query("SELECT * FROM lyric_cache WHERE spotify_track_id = :trackId")
-    fun observeByTrackId(trackId: String): Flow<LyricCacheEntity?>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: LyricCacheEntity)
@@ -34,9 +32,10 @@ interface LyricCacheDao {
     @Query("SELECT COUNT(*) FROM lyric_cache")
     suspend fun count(): Int
 
-    @Query("SELECT * FROM lyric_cache ORDER BY last_played_at DESC")
-    fun observeAll(): Flow<List<LyricCacheEntity>>
-
-    @Query("SELECT * FROM lyric_cache WHERE fetch_status = :status ORDER BY last_played_at DESC")
-    fun observeByStatus(status: String): Flow<List<LyricCacheEntity>>
+    @Query(
+        "SELECT spotify_track_id, title, artist, source, fetch_status, " +
+            "(TRIM(COALESCE(synced_lyrics, '')) != '' OR TRIM(COALESCE(plain_lyrics, '')) != '') AS has_lyrics " +
+            "FROM lyric_cache ORDER BY last_played_at DESC"
+    )
+    fun observeList(): Flow<List<CacheListEntry>>
 }

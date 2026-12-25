@@ -217,7 +217,7 @@ fun SettingsScreen(
                     ExpressiveGroupItem(
                         index = 0,
                         count = 2,
-                        onClick = { com.example.spotifylyricsproxy.SpotifyAuthHolder.requestAuth() }
+                        onClick = { com.example.spotifylyricsproxy.spotify.auth.SpotifyAuth.requestLogin() }
                     ) {
                         SettingsRow(
                             title = stringResource(R.string.onboarding_perm_spotify),

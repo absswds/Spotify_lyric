@@ -305,11 +305,9 @@
     <string name="nav_lyric_display">歌詞表示</string>
 
     <!-- Mobile data dialog -->
-    <string name="mobile_data_dialog_title">モバイルデータで歌詞を検索しますか？</string>
-    <string name="mobile_data_dialog_message">モバイルデータ/テザリング中です。選択は今日中のみ有効です。</string>
     <string name="mobile_data_allow">許可</string>
     <string name="mobile_data_deny">拒否、キャッシュのみ</string>
-    <string name="mobile_data_restricted">モバイルデータでの検索が許可されていません。「許可」をタップしてください。</string>
+    <string name="mobile_data_restricted">モバイルデータ接続中です。この曲の歌詞をオンラインで検索しますか？</string>
     <string name="mobile_data_restricted_short">モバイルデータ制限中</string>
     <!-- Lyric source labels -->
     <string name="lyric_source_cache">キャッシュ</string>

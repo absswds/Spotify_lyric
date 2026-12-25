@@ -1,12 +1,12 @@
 package com.example.spotifylyricsproxy.lyrics.amll
 
+import com.example.spotifylyricsproxy.util.sharedHttpClient
 import android.util.Log
 import com.example.spotifylyricsproxy.core.model.LyricCandidate
 import com.example.spotifylyricsproxy.lyrics.LyricsSource
 import com.example.spotifylyricsproxy.lyrics.lrclib.LyricsSearchRequest
 import com.example.spotifylyricsproxy.util.awaitResponse
 import kotlinx.coroutines.CancellationException
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
@@ -21,7 +21,7 @@ class AmllTtmlLyricsSource : LyricsSource {
 
     override val name: String = SOURCE
 
-    private val client = OkHttpClient.Builder()
+    private val client = sharedHttpClient.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .build()

@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.lyrics.qqmusic
 
+import com.example.spotifylyricsproxy.util.sharedHttpClient
 import com.example.spotifylyricsproxy.core.ChineseConverter
 import com.example.spotifylyricsproxy.core.model.LyricCandidate
 import com.example.spotifylyricsproxy.lyrics.LyricsSource
@@ -13,7 +14,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -27,7 +27,7 @@ class QQMusicLyricsSource : LyricsSource {
 
     override val name: String = "qqmusic"
 
-    private val client = OkHttpClient.Builder()
+    private val client = sharedHttpClient.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(5, TimeUnit.SECONDS)
         .build()

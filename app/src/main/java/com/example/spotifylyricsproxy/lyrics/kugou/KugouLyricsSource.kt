@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.lyrics.kugou
 
+import com.example.spotifylyricsproxy.util.sharedHttpClient
 import android.util.Log
 import com.example.spotifylyricsproxy.core.ChineseConverter
 import com.example.spotifylyricsproxy.core.model.LyricCandidate
@@ -15,7 +16,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -30,7 +30,7 @@ class KugouLyricsSource : LyricsSource {
 
     override val name: String = NAME
 
-    private val client = OkHttpClient.Builder()
+    private val client = sharedHttpClient.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .build()

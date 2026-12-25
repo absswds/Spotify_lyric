@@ -305,11 +305,9 @@
     <string name="nav_lyric_display">Lyric Display</string>
 
     <!-- Mobile data dialog -->
-    <string name="mobile_data_dialog_title">Search lyrics on mobile data?</string>
-    <string name="mobile_data_dialog_message">On mobile data / hotspot. Your choice lasts for today.</string>
     <string name="mobile_data_allow">Allow</string>
     <string name="mobile_data_deny">Deny, cache only</string>
-    <string name="mobile_data_restricted">Not allowed to search on mobile data. Tap Allow to search.</string>
+    <string name="mobile_data_restricted">You\'re on mobile data. Search online for this song\'s lyrics?</string>
     <string name="mobile_data_restricted_short">Mobile data restricted</string>
     <!-- Lyric source labels -->
     <string name="lyric_source_cache">Cache</string>

@@ -1,5 +1,6 @@
 package com.example.spotifylyricsproxy.ui.cache
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -45,9 +46,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -59,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.spotifylyricsproxy.R
+import com.example.spotifylyricsproxy.database.entity.CacheListEntry
 import com.example.spotifylyricsproxy.database.entity.LyricCacheEntity
 import com.example.spotifylyricsproxy.lyrics.LrcParser
 import com.example.spotifylyricsproxy.ui.common.AppTopBar
@@ -71,15 +71,15 @@ import com.example.spotifylyricsproxy.ui.theme.ExpressiveShapes
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CacheScreen(viewModel: CacheViewModel, onBack: () -> Unit = {}) {
-    val entries by viewModel.entries.collectAsState()
-    val summary by viewModel.summary.collectAsState()
-    val filterStatus by viewModel.filterStatus.collectAsState()
-    val filterSource by viewModel.filterSource.collectAsState()
-    var selectedEntry by remember { mutableStateOf<LyricCacheEntity?>(null) }
+    val entries by viewModel.entries.collectAsStateWithLifecycle()
+    val summary by viewModel.summary.collectAsStateWithLifecycle()
+    val filterStatus by viewModel.filterStatus.collectAsStateWithLifecycle()
+    val filterSource by viewModel.filterSource.collectAsStateWithLifecycle()
+    val openedEntry by viewModel.openedEntry.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    selectedEntry?.let { entry ->
-        CachedLyricsSheet(entry = entry, onDismiss = { selectedEntry = null })
+    openedEntry?.let { entry ->
+        CachedLyricsSheet(entry = entry, onDismiss = viewModel::closeEntry)
     }
 
     Scaffold(
@@ -124,10 +124,9 @@ fun CacheScreen(viewModel: CacheViewModel, onBack: () -> Unit = {}) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(entries, key = { it.spotifyTrackId }) { entry ->
-                        val hasLyrics = !entry.syncedLyrics.isNullOrBlank() || !entry.plainLyrics.isNullOrBlank()
                         CacheEntryCard(
                             entry = entry,
-                            onClick = if (hasLyrics) { { selectedEntry = entry } } else null
+                            onClick = if (entry.hasLyrics) { { viewModel.open(entry) } } else null
                         )
                     }
                 }
@@ -209,7 +208,7 @@ private fun SourceFilterRow(
 }
 
 @Composable
-private fun CacheEntryCard(entry: LyricCacheEntity, onClick: (() -> Unit)? = null) {
+private fun CacheEntryCard(entry: CacheListEntry, onClick: (() -> Unit)? = null) {
     val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     if (onClick != null) {
         Card(
@@ -232,7 +231,7 @@ private fun CacheEntryCard(entry: LyricCacheEntity, onClick: (() -> Unit)? = nul
 }
 
 @Composable
-private fun CacheEntryContent(entry: LyricCacheEntity) {
+private fun CacheEntryContent(entry: CacheListEntry) {
     Row(
         modifier = Modifier.padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
